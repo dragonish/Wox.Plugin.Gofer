@@ -20,5 +20,6 @@ target/
 # Generated directories:
 dist/
 docs/
+__pycache__/
 *.wox
 .DS_Store

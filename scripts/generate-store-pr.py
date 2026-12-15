@@ -333,6 +333,73 @@ def normalize_supported_os(plugin_data: dict[str, object]) -> list[str]:
     return normalized or ["Windows", "Darwin", "Linux"]
 
 
+def is_wasm_runtime(plugin_data: dict[str, object]) -> bool:
+    raw = plugin_data.get("Runtime")
+    return isinstance(raw, str) and raw.strip().lower() == "wasm"
+
+
+def normalize_permissions(plugin_data: dict[str, object]) -> dict[str, object] | None:
+    if not is_wasm_runtime(plugin_data):
+        return None
+
+    raw = plugin_data.get("Permissions")
+    if not isinstance(raw, dict):
+        raise SystemExit(
+            "WASM plugin must declare Permissions in plugin.json "
+            '(for example {"Capabilities": []} when no extra permissions are needed).'
+        )
+
+    permissions: dict[str, object] = {}
+    for key, value in raw.items():
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            permissions[key] = value
+        elif isinstance(value, str):
+            stripped = value.strip()
+            if stripped and not is_placeholder(stripped):
+                permissions[key] = stripped
+        elif isinstance(value, list):
+            items: list[str] = []
+            skipped = False
+            for item in value:
+                if not isinstance(item, str):
+                    raise SystemExit(f"Permissions.{key} must be an array of strings.")
+                stripped = item.strip()
+                if not stripped or is_placeholder(stripped):
+                    skipped = True
+                    continue
+                if stripped not in items:
+                    items.append(stripped)
+            if items or not skipped:
+                permissions[key] = items
+        else:
+            raise SystemExit(f"Permissions.{key} has an unsupported value type.")
+    return permissions
+
+
+def describe_permissions(entry: dict[str, object]) -> str | None:
+    permissions = entry.get("Permissions")
+    if not isinstance(permissions, dict):
+        return None
+
+    parts: list[str] = []
+    capabilities = permissions.get("Capabilities")
+    if isinstance(capabilities, list) and capabilities:
+        parts.append("capabilities: " + ", ".join(str(item) for item in capabilities))
+    network = permissions.get("Network")
+    if isinstance(network, list) and network:
+        parts.append("network: " + ", ".join(str(item) for item in network))
+    if permissions.get("AllowCustomNetwork"):
+        parts.append("runtime network permission requests")
+    if permissions.get("AllowCustomFilesystem"):
+        parts.append("runtime filesystem permission requests")
+    url_schemes = permissions.get("URLSchemes")
+    if isinstance(url_schemes, list) and url_schemes:
+        parts.append("URL schemes: " + ", ".join(str(item) for item in url_schemes))
+    return "; ".join(parts) if parts else "none"
+
+
 def timestamp(override: str | None) -> str:
     if override:
         try:
@@ -369,6 +436,10 @@ def build_entry(
         "DateUpdated": date,
     }
 
+    permissions = normalize_permissions(plugin_data)
+    if permissions is not None:
+        entry["Permissions"] = permissions
+
     i18n = build_i18n(plugin_data)
     if i18n:
         entry["I18n"] = i18n
@@ -399,8 +470,11 @@ def build_pull_request(entry: dict[str, object], display_name: str, display_desc
         f"- Icon: {entry['IconUrl']}",
         f"- Description: {display_description}",
         *screenshot_lines,
-        "",
     ]
+    permissions_summary = describe_permissions(entry)
+    if permissions_summary is not None:
+        lines.append(f"- Permissions: {permissions_summary}")
+    lines.append("")
     return "\n".join(lines)
 
 
