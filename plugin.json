@@ -1,15 +1,15 @@
 {
-    "Id": "{{.Id}}",
+    "Id": "5879c4fa-8da8-43eb-a64d-418c780b3c52",
     "TriggerKeywords": [
-        "{{.TriggerKeyword}}"
+        "mail"
     ],
-    "Name": "{{.Name}}",
-    "Description": "{{.Description}}",
-    "Author": "{{.Author}}",
+    "Name": "Gofer",
+    "Description": "Unread mail, search and new-mail attention items from your Gofer server.",
+    "Author": "dragonish",
     "Version": "0.0.1",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
-    "Website": "{{.Website}}",
+    "Website": "https://github.com/dragonish/Wox.Plugin.Gofer",
     "Entry": "plugin.wasm",
     "Icon": "relative:images/app.svg",
     "SupportedOS": [
