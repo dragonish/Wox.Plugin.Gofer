@@ -1,0 +1,65 @@
+name: Update wox-plugin SDK
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update-wox-plugin:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check crates.io for a newer wox-plugin
+        id: update
+        shell: bash
+        run: |
+          latest=$(curl -fsSL -H "User-Agent: wox-plugin-template-sync" https://crates.io/api/v1/crates/wox-plugin \
+            | python3 -c "import json, sys; print(json.load(sys.stdin)['crate']['max_stable_version'])")
+          current=$(grep -E '^wox-plugin = "' Cargo.toml | head -n 1 | sed -E 's/^wox-plugin = "(.*)"/\1/')
+
+          if [ -z "$current" ]; then
+            echo "::error::Could not find the wox-plugin dependency in Cargo.toml"
+            exit 1
+          fi
+
+          echo "Current version: $current"
+          echo "Latest version: $latest"
+
+          if [ "$current" = "$latest" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          sed -i -E "s/^wox-plugin = \".*\"/wox-plugin = \"$latest\"/" Cargo.toml
+          cargo update -p wox-plugin --precise "$latest"
+
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "version=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Create pull request
+        if: steps.update.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ github.token }}
+          commit-message: "chore: update wox-plugin sdk to ${{ steps.update.outputs.version }}"
+          branch: "ci/update-wox-plugin"
+          delete-branch: true
+          title: "chore: update wox-plugin sdk to ${{ steps.update.outputs.version }}"
+          body: |
+            Updates the `wox-plugin` dependency to the latest version published on crates.io.
+
+            Only `Cargo.toml` and `Cargo.lock` are updated. `plugin.json` is left as-is.
+
+            This PR was created automatically by GitHub Actions.
+          labels: dependencies

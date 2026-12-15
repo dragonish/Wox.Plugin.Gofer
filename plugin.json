@@ -1,0 +1,25 @@
+{
+    "Id": "{{.Id}}",
+    "TriggerKeywords": [
+        "{{.TriggerKeyword}}"
+    ],
+    "Name": "{{.Name}}",
+    "Description": "{{.Description}}",
+    "Author": "{{.Author}}",
+    "Version": "0.0.1",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "WASM",
+    "Website": "{{.Website}}",
+    "Entry": "plugin.wasm",
+    "Icon": "relative:images/app.svg",
+    "SupportedOS": [
+        "Windows",
+        "Linux",
+        "Darwin"
+    ],
+    "Permissions": {
+        "Capabilities": [
+            "clipboard_write"
+        ]
+    }
+}
