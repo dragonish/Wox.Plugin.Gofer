@@ -4,9 +4,9 @@
         "mail"
     ],
     "Name": "Gofer",
-    "Description": "Unread mail, search and new-mail attention items from your Gofer server.",
+    "Description": "i18n:plugin_desc",
     "Author": "dragonish",
-    "Version": "0.0.1",
+    "Version": "0.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Website": "https://github.com/dragonish/Wox.Plugin.Gofer",
@@ -18,8 +18,305 @@
         "Darwin"
     ],
     "Permissions": {
+        "AllowCustomNetwork": true,
         "Capabilities": [
-            "clipboard_write"
+            "alarm",
+            "open_url",
+            "clipboard_write",
+            "window"
         ]
+    },
+    "Features": [
+        {
+            "Name": "ignoreAutoScore"
+        }
+    ],
+    "Commands": [
+        {
+            "Command": "all",
+            "Description": "i18n:command_all_desc"
+        },
+        {
+            "Command": "unread",
+            "Description": "i18n:command_unread_desc"
+        },
+        {
+            "Command": "search",
+            "Description": "i18n:command_search_desc",
+            "QueryHint": {
+                "Elements": [
+                    {
+                        "Id": "keyword",
+                        "Kind": "argument",
+                        "Placeholder": "i18n:query_hint_keyword",
+                        "Required": true
+                    }
+                ]
+            }
+        }
+    ],
+    "SettingDefinitions": [
+        {
+            "Type": "textbox",
+            "Value": {
+                "Key": "base_url",
+                "Label": "i18n:setting_base_url",
+                "DefaultValue": "",
+                "Tooltip": "i18n:setting_base_url_tooltip",
+                "MaxLines": 1,
+                "Validators": [
+                    {
+                        "Type": "not_empty",
+                        "Value": {}
+                    }
+                ]
+            }
+        },
+        {
+            "Type": "password",
+            "Value": {
+                "Key": "token",
+                "Label": "i18n:setting_token",
+                "DefaultValue": "",
+                "Tooltip": "i18n:setting_token_tooltip",
+                "MaxLines": 1,
+                "Validators": [
+                    {
+                        "Type": "not_empty",
+                        "Value": {}
+                    }
+                ]
+            }
+        },
+        {
+            "Type": "textbox",
+            "Value": {
+                "Key": "poll_interval_seconds",
+                "Label": "i18n:setting_interval",
+                "DefaultValue": "60",
+                "Tooltip": "i18n:setting_interval_tooltip",
+                "Suffix": "s",
+                "MaxLines": 1,
+                "Validators": [
+                    {
+                        "Type": "is_number",
+                        "Value": {
+                            "IsInteger": true,
+                            "IsFloat": false
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "Type": "textbox",
+            "Value": {
+                "Key": "query_limit",
+                "Label": "i18n:setting_query_limit",
+                "DefaultValue": "25",
+                "Tooltip": "i18n:setting_query_limit_tooltip",
+                "MaxLines": 1,
+                "Validators": [
+                    {
+                        "Type": "is_number",
+                        "Value": {
+                            "IsInteger": true,
+                            "IsFloat": false
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "Type": "textbox",
+            "Value": {
+                "Key": "poll_limit",
+                "Label": "i18n:setting_poll_limit",
+                "DefaultValue": "100",
+                "Tooltip": "i18n:setting_poll_limit_tooltip",
+                "MaxLines": 1,
+                "Validators": [
+                    {
+                        "Type": "is_number",
+                        "Value": {
+                            "IsInteger": true,
+                            "IsFloat": false
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "Type": "checkbox",
+            "Value": {
+                "Key": "push_attention",
+                "Label": "i18n:setting_push_attention",
+                "DefaultValue": "true",
+                "Tooltip": "i18n:setting_push_attention_tooltip"
+            }
+        },
+        {
+            "Type": "checkbox",
+            "Value": {
+                "Key": "show_toast",
+                "Label": "i18n:setting_show_toast",
+                "DefaultValue": "true",
+                "Tooltip": "i18n:setting_show_toast_tooltip"
+            }
+        }
+    ],
+    "QueryRequirements": {
+        "AnyQuery": [
+            {
+                "SettingKey": "base_url",
+                "Message": "i18n:setting_base_url_required"
+            },
+            {
+                "SettingKey": "token",
+                "Message": "i18n:setting_token_required"
+            }
+        ]
+    },
+    "I18n": {
+        "en_US": {
+            "plugin_desc": "Unread mail, search and new-mail attention items from your Gofer server.",
+            "setting_base_url": "Gofer address",
+            "setting_base_url_tooltip": "Base URL of your Gofer server, e.g. https://gofer.example.com or http://192.168.1.10:8090. A trailing /mcp is optional.",
+            "setting_base_url_required": "Enter your Gofer address to use this plugin.",
+            "setting_token": "MCP token",
+            "setting_token_tooltip": "Personal token from Gofer Settings > Advanced > AI access. Needs the mail.read scope; mail.organize is optional for marking messages read. Stored on this machine only.",
+            "setting_token_required": "Enter a Gofer MCP token to use this plugin.",
+            "setting_interval": "Poll interval",
+            "setting_interval_tooltip": "How often to check for new mail, in seconds. Minimum 30.",
+            "setting_query_limit": "Visible messages per query",
+            "setting_query_limit_tooltip": "Maximum number of messages shown by the all, unread and search queries. Default 25, range 1-100.",
+            "setting_poll_limit": "Unread messages fetched per poll",
+            "setting_poll_limit_tooltip": "How many recent unread messages each background poll fetches to detect new mail. This should be noticeably larger than the visible message limit so notifications are not missed or delayed; if it is smaller, it is raised to match the visible limit. Default 100, range 1-1000.",
+            "setting_push_attention": "Push new mail to attention items",
+            "setting_push_attention_tooltip": "Each new unread message becomes a persistent attention item in Wox.",
+            "setting_show_toast": "Show a toast for new mail",
+            "setting_show_toast_tooltip": "Show a transient Wox toast when new mail arrives.",
+            "network_permission_reason": "Connect to your Gofer server to check for new mail",
+            "command_all_desc": "Show all mail",
+            "command_unread_desc": "Show unread mail",
+            "command_search_desc": "Search messages",
+            "query_hint_keyword": "keyword",
+            "query_arg_missing_keyword": "Enter a keyword to search.",
+            "all_summary_title": "All mail",
+            "all_summary_count": "{count} messages",
+            "all_summary_count_unread": "{count} messages · {unread} unread",
+            "all_none_subtitle": "No messages",
+            "tail_unread": "Unread",
+            "no_subject": "(no subject)",
+            "action_open_in_gofer": "Open in Gofer",
+            "action_view_in_window": "View in window",
+            "action_open_gofer": "Open Gofer",
+            "action_mark_read": "Mark as read",
+            "action_mark_unread": "Mark as unread",
+            "action_copy_subject": "Copy subject",
+            "action_copy_sender_email": "Copy sender email",
+            "action_copy_recipient_email": "Copy recipient email",
+            "action_refresh": "Refresh",
+            "toast_no_sender_email": "The sender has no email address",
+            "toast_no_recipient_email": "The message has no recipient email",
+            "preview_to": "To: {value}",
+            "preview_cc": "Cc: {value}",
+            "action_approve_network": "Approve network access",
+            "reader_empty_body": "(No body)",
+            "reader_truncated": "This message was truncated. Open it in Gofer to read the full content.",
+            "toast_read_failed": "Could not load the message",
+            "toast_refresh_failed": "Could not refresh the message",
+            "toast_window_failed": "Could not open the mail window",
+            "unread_summary_title": "{count} unread",
+            "unread_none_subtitle": "No unread mail",
+            "search_no_results": "No messages match \"{keyword}\"",
+            "error_title": "Gofer is unavailable",
+            "error_not_configured": "Set the Gofer address and MCP token in the plugin settings first.",
+            "error_auth": "Gofer rejected the token. Check the MCP token in the plugin settings (Gofer Settings > Advanced > AI access).",
+            "error_permission_blocked": "Wox has not approved network access to {host} yet. Approve it to continue.",
+            "error_network": "Could not reach Gofer: {detail}",
+            "error_http": "Gofer returned HTTP {status}: {detail}",
+            "error_missing_scope": "The token lacks a required scope: {detail}",
+            "error_tool": "Gofer reported an error: {detail}",
+            "toast_marked_read": "Marked as read",
+            "toast_marked_unread": "Marked as unread",
+            "toast_mark_failed": "Could not update the message",
+            "toast_open_failed": "Could not open Gofer",
+            "toast_new_mail_title": "New mail",
+            "toast_new_messages": "{count} new messages",
+            "attention_poll_failed_title": "Gofer mail check is failing",
+            "attention_poll_recovered_title": "Gofer mail check recovered",
+            "attention_poll_recovered_desc": "Polling Gofer for new mail works again."
+        },
+        "zh_CN": {
+            "plugin_desc": "查看 Gofer 未读邮件、搜索邮件，新邮件推送到关注事项。",
+            "setting_base_url": "Gofer 地址",
+            "setting_base_url_tooltip": "你的 Gofer 服务器地址，例如 https://gofer.example.com 或 http://192.168.1.10:8090。末尾的 /mcp 可写可不写。",
+            "setting_base_url_required": "请先填写 Gofer 地址。",
+            "setting_token": "MCP 令牌",
+            "setting_token_tooltip": "在 Gofer 设置 → 高级 → AI 访问里生成的个人令牌。需要 mail.read 权限；标记已读还需要 mail.organize 权限（可选）。令牌只保存在本机。",
+            "setting_token_required": "请先填写 Gofer MCP 令牌。",
+            "setting_interval": "轮询间隔",
+            "setting_interval_tooltip": "检查新邮件的间隔，单位为秒，最小 30 秒。",
+            "setting_query_limit": "查询显示的邮件数量",
+            "setting_query_limit_tooltip": "每次查询最多显示多少封邮件。默认 25，范围 1-100。",
+            "setting_poll_limit": "每次轮询取回的未读邮件数量",
+            "setting_poll_limit_tooltip": "后台轮询每次取回多少封最近的未读邮件来检测新邮件。该值应明显大于查询显示数量，否则可能漏掉新邮件通知或延迟通知；如果小于查询显示数量，实际会提升到至少等于查询显示数量。默认 100，范围 1-1000。",
+            "setting_push_attention": "新邮件推送到关注事项",
+            "setting_push_attention_tooltip": "每封新的未读邮件都会在 Wox 关注事项里生成一条持久事项。",
+            "setting_show_toast": "新邮件弹出 Toast 通知",
+            "setting_show_toast_tooltip": "新邮件到达时弹出 Wox Toast 通知。",
+            "network_permission_reason": "连接你的 Gofer 服务器以检查新邮件",
+            "command_all_desc": "查看全部邮件",
+            "command_unread_desc": "查看未读邮件",
+            "command_search_desc": "搜索邮件",
+            "query_hint_keyword": "关键词",
+            "query_arg_missing_keyword": "请输入搜索关键词。",
+            "all_summary_title": "全部邮件",
+            "all_summary_count": "共 {count} 封",
+            "all_summary_count_unread": "共 {count} 封 · {unread} 封未读",
+            "all_none_subtitle": "没有邮件",
+            "tail_unread": "未读",
+            "no_subject": "（无主题）",
+            "action_open_in_gofer": "在 Gofer 中打开",
+            "action_view_in_window": "在窗口中查看",
+            "action_open_gofer": "打开 Gofer",
+            "action_mark_read": "标记为已读",
+            "action_mark_unread": "标记为未读",
+            "action_copy_subject": "复制主题",
+            "action_copy_sender_email": "复制发件人邮箱",
+            "action_copy_recipient_email": "复制收件人邮箱",
+            "action_refresh": "刷新",
+            "toast_no_sender_email": "发件人没有邮箱地址",
+            "toast_no_recipient_email": "邮件没有收件人邮箱",
+            "preview_to": "收件人：{value}",
+            "preview_cc": "抄送：{value}",
+            "action_approve_network": "批准网络访问",
+            "reader_empty_body": "（无正文）",
+            "reader_truncated": "邮件内容过长，已截断。请在 Gofer 中查看完整内容。",
+            "toast_read_failed": "无法加载邮件",
+            "toast_refresh_failed": "无法刷新邮件",
+            "toast_window_failed": "无法打开邮件窗口",
+            "unread_summary_title": "{count} 封未读",
+            "unread_none_subtitle": "没有未读邮件",
+            "search_no_results": "没有与“{keyword}”匹配的邮件",
+            "error_title": "无法连接 Gofer",
+            "error_not_configured": "请先在插件设置里填写 Gofer 地址和 MCP 令牌。",
+            "error_auth": "Gofer 拒绝了令牌。请检查插件设置里的 MCP 令牌（Gofer 设置 → 高级 → AI 访问）。",
+            "error_permission_blocked": "Wox 尚未批准访问 {host} 的网络权限，批准后才能继续。",
+            "error_network": "无法连接 Gofer：{detail}",
+            "error_http": "Gofer 返回 HTTP {status}：{detail}",
+            "error_missing_scope": "令牌缺少所需的权限范围：{detail}",
+            "error_tool": "Gofer 报告错误：{detail}",
+            "toast_marked_read": "已标记为已读",
+            "toast_marked_unread": "已标记为未读",
+            "toast_mark_failed": "更新邮件状态失败",
+            "toast_open_failed": "打开 Gofer 失败",
+            "toast_new_mail_title": "新邮件",
+            "toast_new_messages": "收到 {count} 封新邮件",
+            "attention_poll_failed_title": "Gofer 新邮件检查持续失败",
+            "attention_poll_recovered_title": "Gofer 新邮件检查已恢复",
+            "attention_poll_recovered_desc": "轮询 Gofer 新邮件已经恢复正常。"
+        }
     }
 }
