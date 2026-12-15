@@ -1,7 +1,105 @@
 # Gofer
 
+A [Wox](https://woxlauncher.com/) plugin that shows unread mail and searches messages from your [Gofer](https://gofer.email/) server, and pushes new mail to Wox attention items.
+
+## Screenshots
+
+Search mail:
+
+![Searching mail in Wox](screenshots/search.jpg)
+
+New mail in attention items:
+
+![New mail in Wox attention items](screenshots/attention.jpg)
+
+## Features
+
+- List all messages or only unread messages, with an unread summary and per-account breakdown
+- Search messages by keyword, with sender, account, date, and content previews
+- Unread, attachment (📎), and starred (★) markers on message results
+- Read messages in a standalone window with HTML rendering, mark as read/unread, copy subject/sender/recipient, and refresh
+- Poll Gofer in the background for new unread mail
+- Push each new unread message to Wox attention items, with an optional Toast notification
+- Report polling failures and recovery through attention items
+- English and Simplified Chinese UI
+
+## Requirements
+
+- Wox 2.5.2 or later
+- A reachable Gofer server
+- A Gofer personal MCP token with the `mail.read` scope; the optional `mail.organize` scope is required for marking messages as read
+
 ## Install
 
 ```shell
 wpm install Gofer
 ```
+
+## Setup
+
+1. In Gofer, open **Settings > Advanced > AI access** and create a personal MCP token.
+2. In Wox, open the Gofer plugin settings and fill in:
+   - **Gofer address**: for example `https://gofer.example.com` or `http://192.168.1.10:8090`. A trailing `/mcp` is optional.
+   - **MCP token**: the personal token from Gofer. It is stored on this machine only and is excluded from Wox cloud sync.
+3. Approve the network access request the first time Wox connects to your Gofer host.
+
+### Settings
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| Gofer address | _(empty)_ | Base URL of your Gofer server. Required. |
+| MCP token | _(empty)_ | Personal token from Gofer. Required. |
+| Poll interval | `60` s | How often to check for new mail. Minimum 30 seconds. |
+| Visible messages per query | `25` | Maximum number of messages shown by `all`, `unread`, and `search`. Range 1–100. |
+| Unread messages fetched per poll | `100` | Number of recent unread messages fetched on each background poll. Should be larger than the visible message limit so notifications are not missed or delayed; if smaller, it is raised to at least the visible limit. Range 1–1000. |
+| Push new mail to attention items | On | Each new unread message becomes a persistent attention item in Wox. |
+| Show a toast for new mail | On | Show a transient Wox Toast when new mail arrives. |
+
+## Usage
+
+Trigger the plugin with the `mail` keyword:
+
+| Query | Description |
+| --- | --- |
+| `mail` or `mail all` | Show all recent mail with a total and unread count |
+| `mail unread` | Show the unread count, per-account breakdown, and unread messages |
+| `mail search <keyword>` | Search messages by keyword |
+| `mail <keyword>` | Quick search messages by keyword |
+
+### Message actions
+
+Select a message result to see its preview, then use:
+
+- **Open in Gofer** (default): open the message in the Gofer web interface
+- **View in window**: open the message in a standalone Wox reader window
+- **Mark as read** / **Mark as unread**
+- **Copy subject**
+- **Copy sender email**
+- **Copy recipient email**
+
+The reader window also supports opening in Gofer, copying subject/sender/recipient, toggling read state, and refreshing the message. Message bodies longer than 20,000 characters are truncated with a notice to read the full message in Gofer.
+
+## Attention items and notifications
+
+- The first background poll establishes a baseline of existing unread messages and does not notify for them.
+- After the baseline, each new unread message creates a persistent attention item that links back to the message in Wox.
+- At most 20 attention items are pushed per poll to avoid flooding the attention inbox during a bulk import.
+- When enabled, new mail shows a Toast. If more than three new messages arrive in one poll, a single summary Toast replaces per-message Toasts.
+- If polling keeps failing, a persistent attention item reports the error and opens the plugin settings when selected. The same item is updated when polling recovers.
+- Disable **Push new mail to attention items** or **Show a toast for new mail** in the settings if you prefer either form of notification off.
+
+## Privacy and troubleshooting
+
+The MCP token is kept in machine-local Wox settings and is never synced to the cloud. The plugin only connects to the Gofer address you configure, besides opening links in your browser when you choose an open action.
+
+If the plugin does not work, check the message shown in Wox:
+
+- **Gofer is unavailable / not configured**: enter the Gofer address and MCP token in the plugin settings.
+- **Token rejected**: re-check or regenerate the MCP token in Gofer **Settings > Advanced > AI access**.
+- **Missing scope**: make sure the token has `mail.read`, and `mail.organize` if you want to mark messages as read or unread.
+- **Network access not approved**: approve network access for the Gofer host when Wox asks, or run **Approve network access** from the error result.
+- **Could not reach Gofer / HTTP error**: verify the server address and that the Gofer server is running and reachable from this machine.
+
+## License
+
+This project is licensed under the [Mozilla Public License 2.0](LICENSE).
