@@ -144,6 +144,16 @@ impl McpError {
     pub fn is_missing_scope(&self) -> bool {
         matches!(self, McpError::Tool(detail) if detail.contains("scope"))
     }
+
+    /// True when Gofer refused the token because a managed-mode administrator
+    /// has not allowed AI access for the account, e.g.
+    /// `invalid token: the administrator doesn't allow AI access for this account`.
+    pub fn is_ai_access_disabled(&self) -> bool {
+        matches!(self, McpError::Auth(detail) if {
+            let detail = detail.to_ascii_lowercase();
+            detail.contains("administrator") && detail.contains("ai access")
+        })
+    }
 }
 
 /// Extract the tool result payload from a JSON-RPC response body.
@@ -1047,6 +1057,25 @@ mod tests {
         }}"#;
         let err = parse_tool_result(body).unwrap_err();
         assert!(err.is_missing_scope());
+    }
+
+    #[test]
+    fn ai_access_disabled_is_detected_from_auth_detail() {
+        let error = McpError::Auth(
+            "invalid token: the administrator doesn't allow AI access for this account".to_string(),
+        );
+        assert!(error.is_ai_access_disabled());
+        assert!(!error.is_missing_scope());
+    }
+
+    #[test]
+    fn other_auth_errors_are_not_ai_access_disabled() {
+        for detail in ["invalid token", "token expired", "forbidden"] {
+            let error = McpError::Auth(detail.to_string());
+            assert!(!error.is_ai_access_disabled(), "{detail}");
+        }
+        let tool = McpError::Tool("the administrator doesn't allow AI access".to_string());
+        assert!(!tool.is_ai_access_disabled());
     }
 
     #[test]

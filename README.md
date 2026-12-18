@@ -27,7 +27,8 @@ New mail in attention items:
 
 - Wox 2.5.2 or later
 - A reachable Gofer server
-- A Gofer personal MCP token with the `mail.read` scope; the optional `mail.organize` scope is required for marking messages as read
+- A Gofer personal MCP token with the `mail.read` scope; the optional `mail.organize` scope is required for marking messages as read. The plugin only uses these mail scopes and does not need the calendar or contacts scopes.
+- On a managed-mode Gofer server, an administrator must allow AI access for your account or group in the admin console under **Policies > Advanced > AI access**. Until then Gofer refuses tokens, including tokens created earlier.
 
 ## Install
 
@@ -37,7 +38,7 @@ wpm install Gofer
 
 ## Setup
 
-1. In Gofer, open **Settings > Advanced > AI access** and create a personal MCP token.
+1. In Gofer, open **Settings > Advanced > AI access** and create a personal MCP token. On a managed-mode server, ask the administrator to allow AI access first if they have not already.
 2. In Wox, open the Gofer plugin settings and fill in:
    - **Gofer address**: for example `https://gofer.example.com` or `http://192.168.1.10:8090`. A trailing `/mcp` is optional.
    - **MCP token**: the personal token from Gofer. It is stored on this machine only and is excluded from Wox cloud sync.
@@ -96,6 +97,7 @@ If the plugin does not work, check the message shown in Wox:
 
 - **Gofer is unavailable / not configured**: enter the Gofer address and MCP token in the plugin settings.
 - **Token rejected**: re-check or regenerate the MCP token in Gofer **Settings > Advanced > AI access**.
+- **AI access not enabled (managed mode)**: an administrator must allow AI access for your account or group in the Gofer admin console under **Policies > Advanced > AI access**. Existing tokens work again once it is allowed.
 - **Missing scope**: make sure the token has `mail.read`, and `mail.organize` if you want to mark messages as read or unread.
 - **Network access not approved**: approve network access for the Gofer host when Wox asks, or run **Approve network access** from the error result.
 - **Could not reach Gofer / HTTP error**: verify the server address and that the Gofer server is running and reachable from this machine.

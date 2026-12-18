@@ -253,6 +253,9 @@ fn truncate(text: &str, max_chars: usize) -> String {
 fn describe_error(ctx: &Context, api: &WoxApi, error: &McpError) -> String {
     match error {
         McpError::NotConfigured => tr(ctx, api, "error_not_configured"),
+        McpError::Auth(_) if error.is_ai_access_disabled() => {
+            tr(ctx, api, "error_ai_access_disabled")
+        }
         McpError::Auth(_) => tr(ctx, api, "error_auth"),
         McpError::PermissionBlocked { host, .. } => trf(
             ctx,
