@@ -519,7 +519,15 @@ fn open_in_gofer_action(
     is_default: bool,
 ) -> wox_plugin::QueryResultAction {
     let url = message_url(&config.address, &message.folder_id, &message.id);
-    let name = tr(ctx, api, "action_open_in_gofer");
+    let name = tr(
+        ctx,
+        api,
+        if message.thread_count > 1 {
+            "action_open_conversation_in_gofer"
+        } else {
+            "action_open_in_gofer"
+        },
+    );
     api.action(ctx, name, move |ctx, api, _| {
         let result = api.open_url(ctx, OpenUrlOption::new(url.clone()));
         if !result.success {
@@ -536,15 +544,19 @@ fn open_in_gofer_action(
 fn reader_labels(ctx: &Context, api: &WoxApi) -> ReaderLabels {
     ReaderLabels {
         open_in_gofer: tr(ctx, api, "action_open_in_gofer"),
+        open_conversation_in_gofer: tr(ctx, api, "action_open_conversation_in_gofer"),
         copy_subject: tr(ctx, api, "action_copy_subject"),
         copy_sender_email: tr(ctx, api, "action_copy_sender_email"),
         copy_recipient_email: tr(ctx, api, "action_copy_recipient_email"),
         mark_read: tr(ctx, api, "action_mark_read"),
         mark_unread: tr(ctx, api, "action_mark_unread"),
+        mark_thread_read: tr(ctx, api, "action_mark_thread_read"),
+        mark_thread_unread: tr(ctx, api, "action_mark_thread_unread"),
         refresh: tr(ctx, api, "action_refresh"),
         truncated: tr(ctx, api, "reader_truncated"),
         empty_body: tr(ctx, api, "reader_empty_body"),
         unread: tr(ctx, api, "tail_unread"),
+        thread_count: tr(ctx, api, "tail_thread_count"),
         attachments: "📎".to_string(),
         starred: "★".to_string(),
     }
@@ -589,6 +601,7 @@ fn reader_message_from_full(
         read: summary.read,
         starred: summary.starred,
         has_attachments: summary.has_attachments,
+        thread_count: summary.thread_count,
         truncated: full.truncated,
     }
 }
@@ -632,6 +645,71 @@ fn update_reader_window(
             LogLevel::Error,
             format!("gofer: update reader window failed: {}", fallback.err_msg),
         );
+    }
+}
+
+fn toggle_reader_read(
+    ctx: &Context,
+    api: &WoxApi,
+    state: &Arc<Mutex<ReaderWindowState>>,
+    event: &wox_plugin::WindowEvent,
+    thread: bool,
+) {
+    let (config, message_id, target_read) = {
+        let guard = state.lock().unwrap_or_else(|err| err.into_inner());
+        (
+            guard.config.clone(),
+            guard.message.id.clone(),
+            !guard.message.read,
+        )
+    };
+    let mut client = McpClient::new(ctx, api, &config);
+    let outcome = client.connect().and_then(|_| {
+        let mut arguments = json!({"message_ids": [message_id], "read": target_read});
+        if thread {
+            arguments["thread"] = json!(true);
+        }
+        client.call_tool::<Value>("mark_messages", arguments)
+    });
+    match outcome {
+        Ok(_) => {
+            let labels = reader_labels(ctx, api);
+            let (document, sequence) = {
+                let mut guard = state.lock().unwrap_or_else(|err| err.into_inner());
+                guard.message.read = target_read;
+                guard.sequence += 1;
+                (
+                    build_reader_document(&guard.message, &labels),
+                    guard.sequence,
+                )
+            };
+            update_reader_window(
+                ctx,
+                api,
+                &event.window_id,
+                &event.document_id,
+                document,
+                sequence,
+            );
+            let toast_key = match (thread, target_read) {
+                (true, true) => "toast_thread_marked_read",
+                (true, false) => "toast_thread_marked_unread",
+                (false, true) => "toast_marked_read",
+                (false, false) => "toast_marked_unread",
+            };
+            api.show_toast_msg(ctx, ShowToastMsgOption::new(tr(ctx, api, toast_key)));
+            api.refresh_query(ctx, RefreshQueryParam::default());
+        }
+        Err(error) => {
+            api.show_toast_msg(
+                ctx,
+                ShowToastMsgOption::new(describe_error(ctx, api, &error)).title(tr(
+                    ctx,
+                    api,
+                    "toast_mark_failed",
+                )),
+            );
+        }
     }
 }
 
@@ -722,68 +800,8 @@ fn handle_reader_window_event(
                 api.copy(ctx, CopyParams::text(emails.join(", ")));
             }
         }
-        "toggle_read" => {
-            let (config, message_id, target_read) = {
-                let guard = state.lock().unwrap_or_else(|err| err.into_inner());
-                (
-                    guard.config.clone(),
-                    guard.message.id.clone(),
-                    !guard.message.read,
-                )
-            };
-            let mut client = McpClient::new(ctx, api, &config);
-            let outcome = client.connect().and_then(|_| {
-                client.call_tool::<Value>(
-                    "mark_messages",
-                    json!({"message_ids": [message_id], "read": target_read}),
-                )
-            });
-            match outcome {
-                Ok(_) => {
-                    let labels = reader_labels(ctx, api);
-                    let (document, sequence) = {
-                        let mut guard = state.lock().unwrap_or_else(|err| err.into_inner());
-                        guard.message.read = target_read;
-                        guard.sequence += 1;
-                        (
-                            build_reader_document(&guard.message, &labels),
-                            guard.sequence,
-                        )
-                    };
-                    update_reader_window(
-                        ctx,
-                        api,
-                        &event.window_id,
-                        &event.document_id,
-                        document,
-                        sequence,
-                    );
-                    api.show_toast_msg(
-                        ctx,
-                        ShowToastMsgOption::new(tr(
-                            ctx,
-                            api,
-                            if target_read {
-                                "toast_marked_read"
-                            } else {
-                                "toast_marked_unread"
-                            },
-                        )),
-                    );
-                    api.refresh_query(ctx, RefreshQueryParam::default());
-                }
-                Err(error) => {
-                    api.show_toast_msg(
-                        ctx,
-                        ShowToastMsgOption::new(describe_error(ctx, api, &error)).title(tr(
-                            ctx,
-                            api,
-                            "toast_mark_failed",
-                        )),
-                    );
-                }
-            }
-        }
+        "toggle_read" => toggle_reader_read(ctx, api, state, &event, false),
+        "toggle_thread_read" => toggle_reader_read(ctx, api, state, &event, true),
         "refresh" => {
             let (config, message_id) = {
                 let guard = state.lock().unwrap_or_else(|err| err.into_inner());
@@ -946,15 +964,17 @@ fn mark_read_action(
     api: &WoxApi,
     config: &Config,
     message: &MessageSummary,
+    thread: bool,
 ) -> wox_plugin::QueryResultAction {
     let target_read = !message.read;
     let name = tr(
         ctx,
         api,
-        if target_read {
-            "action_mark_read"
-        } else {
-            "action_mark_unread"
+        match (thread, target_read) {
+            (true, true) => "action_mark_thread_read",
+            (true, false) => "action_mark_thread_unread",
+            (false, true) => "action_mark_read",
+            (false, false) => "action_mark_unread",
         },
     );
     let config = config.clone();
@@ -962,25 +982,21 @@ fn mark_read_action(
     api.action(ctx, name, move |ctx, api, _| {
         let mut client = McpClient::new(ctx, api, &config);
         let outcome = client.connect().and_then(|_| {
-            client.call_tool::<Value>(
-                "mark_messages",
-                json!({"message_ids": [message_id.clone()], "read": target_read}),
-            )
+            let mut arguments = json!({"message_ids": [message_id.clone()], "read": target_read});
+            if thread {
+                arguments["thread"] = json!(true);
+            }
+            client.call_tool::<Value>("mark_messages", arguments)
         });
         match outcome {
             Ok(_) => {
-                api.show_toast_msg(
-                    ctx,
-                    ShowToastMsgOption::new(tr(
-                        ctx,
-                        api,
-                        if target_read {
-                            "toast_marked_read"
-                        } else {
-                            "toast_marked_unread"
-                        },
-                    )),
-                );
+                let toast_key = match (thread, target_read) {
+                    (true, true) => "toast_thread_marked_read",
+                    (true, false) => "toast_thread_marked_unread",
+                    (false, true) => "toast_marked_read",
+                    (false, false) => "toast_marked_unread",
+                };
+                api.show_toast_msg(ctx, ShowToastMsgOption::new(tr(ctx, api, toast_key)));
                 api.refresh_query(ctx, RefreshQueryParam::default());
             }
             Err(error) => {
@@ -1056,6 +1072,43 @@ fn copy_recipient_email_action(
     .with_icon(action_icon(ACTION_ICON_COPY))
 }
 
+fn thread_count_tail(
+    ctx: &Context,
+    api: &WoxApi,
+    message: &MessageSummary,
+) -> Option<QueryResultTail> {
+    (message.thread_count > 1).then(|| {
+        QueryResultTail::text(trf(
+            ctx,
+            api,
+            "tail_thread_count",
+            &[("{count}", message.thread_count.to_string())],
+        ))
+    })
+}
+
+fn message_actions(
+    ctx: &Context,
+    api: &WoxApi,
+    config: &Config,
+    message: &MessageSummary,
+) -> Vec<wox_plugin::QueryResultAction> {
+    let mut actions = vec![
+        open_in_gofer_action(ctx, api, config, message, true),
+        open_reader_action(ctx, api, config, &message.id),
+        mark_read_action(ctx, api, config, message, false),
+    ];
+    if message.thread_count > 1 {
+        actions.push(mark_read_action(ctx, api, config, message, true));
+    }
+    actions.extend([
+        copy_subject_action(ctx, api, message),
+        copy_sender_email_action(ctx, api, message),
+        copy_recipient_email_action(ctx, api, message),
+    ]);
+    actions
+}
+
 fn message_result(
     ctx: &Context,
     api: &WoxApi,
@@ -1067,6 +1120,9 @@ fn message_result(
     let mut tails = Vec::new();
     if !message.read {
         tails.push(QueryResultTail::text(tr(ctx, api, "tail_unread")));
+    }
+    if let Some(thread_tail) = thread_count_tail(ctx, api, message) {
+        tails.push(thread_tail);
     }
     if message.has_attachments {
         tails.push(QueryResultTail::text("📎"));
@@ -1095,14 +1151,7 @@ fn message_result(
         .with_identity_key(format!("gofer-message-{}", message.id))
         .with_preview(WoxPreview::markdown(preview))
         .with_tails(tails)
-        .with_actions(vec![
-            open_in_gofer_action(ctx, api, config, message, true),
-            open_reader_action(ctx, api, config, &message.id),
-            mark_read_action(ctx, api, config, message),
-            copy_subject_action(ctx, api, message),
-            copy_sender_email_action(ctx, api, message),
-            copy_recipient_email_action(ctx, api, message),
-        ])
+        .with_actions(message_actions(ctx, api, config, message))
 }
 
 fn error_result(
@@ -1148,16 +1197,32 @@ fn argument_error_result(ctx: &Context, api: &WoxApi, error: ArgumentError) -> Q
     QueryResult::new(tr(ctx, api, key)).with_icon(icon())
 }
 
+fn list_or_search_messages(
+    client: &mut McpClient,
+    list_arguments: Value,
+    search_arguments: Value,
+) -> Result<(MessagePage, bool), McpError> {
+    match client.call_tool::<MessagePage>("list_messages", list_arguments) {
+        Ok(page) => Ok((page, true)),
+        Err(error) if error.is_list_messages_unsupported() => client
+            .call_tool::<MessagePage>("search_messages", search_arguments)
+            .map(|page| (page, false)),
+        Err(error) => Err(error),
+    }
+}
+
 fn query_all(ctx: &Context, api: &WoxApi, config: &Config) -> QueryResponse {
     ensure_network_permission(ctx, api, config);
     let mut client = McpClient::new(ctx, api, config);
     if let Err(error) = client.connect() {
         return QueryResponse::from_results(vec![error_result(ctx, api, Some(config), &error)]);
     }
-    let page = match client
-        .call_tool::<MessagePage>("search_messages", json!({"limit": config.query_limit}))
-    {
-        Ok(page) => page,
+    let (page, by_conversation) = match list_or_search_messages(
+        &mut client,
+        json!({"folder_id": "all", "limit": config.query_limit}),
+        json!({"limit": config.query_limit}),
+    ) {
+        Ok(result) => result,
         Err(error) => {
             return QueryResponse::from_results(vec![error_result(ctx, api, Some(config), &error)]);
         }
@@ -1184,22 +1249,27 @@ fn query_all(ctx: &Context, api: &WoxApi, config: &Config) -> QueryResponse {
     let subtitle = if page.total <= 0 {
         tr(ctx, api, "all_none_subtitle")
     } else if unread > 0 {
+        let key = if by_conversation {
+            "all_summary_conversations_unread"
+        } else {
+            "all_summary_count_unread"
+        };
         trf(
             ctx,
             api,
-            "all_summary_count_unread",
+            key,
             &[
                 ("{count}", page.total.to_string()),
                 ("{unread}", unread.to_string()),
             ],
         )
     } else {
-        trf(
-            ctx,
-            api,
-            "all_summary_count",
-            &[("{count}", page.total.to_string())],
-        )
+        let key = if by_conversation {
+            "all_summary_conversations"
+        } else {
+            "all_summary_count"
+        };
+        trf(ctx, api, key, &[("{count}", page.total.to_string())])
     };
 
     let mut results = vec![QueryResult::new(tr(ctx, api, "all_summary_title"))
@@ -1233,11 +1303,12 @@ fn query_unread(ctx: &Context, api: &WoxApi, config: &Config) -> QueryResponse {
             return QueryResponse::from_results(vec![error_result(ctx, api, Some(config), &error)]);
         }
     };
-    let page = match client.call_tool::<MessagePage>(
-        "search_messages",
+    let page = match list_or_search_messages(
+        &mut client,
+        json!({"folder_id": "all", "unread_only": true, "limit": config.query_limit}),
         json!({"unread_only": true, "limit": config.query_limit}),
     ) {
-        Ok(page) => page,
+        Ok((page, _)) => page,
         Err(error) => {
             return QueryResponse::from_results(vec![error_result(ctx, api, Some(config), &error)]);
         }
@@ -1368,14 +1439,8 @@ fn query_open(ctx: &Context, api: &WoxApi, config: &Config, message_id: &str) ->
                 .with_icon(icon())
                 .with_identity_key(format!("gofer-message-{}", summary.id))
                 .with_preview(WoxPreview::markdown(preview))
-                .with_actions(vec![
-                    open_in_gofer_action(ctx, api, config, summary, true),
-                    open_reader_action(ctx, api, config, &summary.id),
-                    mark_read_action(ctx, api, config, summary),
-                    copy_subject_action(ctx, api, summary),
-                    copy_sender_email_action(ctx, api, summary),
-                    copy_recipient_email_action(ctx, api, summary),
-                ]);
+                .with_tails(thread_count_tail(ctx, api, summary).into_iter().collect())
+                .with_actions(message_actions(ctx, api, config, summary));
             QueryResponse::from_results(vec![result])
         }
         Err(error) => {

@@ -154,6 +154,19 @@ impl McpError {
             detail.contains("administrator") && detail.contains("ai access")
         })
     }
+
+    /// True when `list_messages` failed because the server does not know the
+    /// tool or its virtual "all" folder, so callers may fall back to
+    /// `search_messages` on older Gofer versions.
+    pub fn is_list_messages_unsupported(&self) -> bool {
+        matches!(self, McpError::Tool(detail) if {
+            let detail = detail.to_ascii_lowercase();
+            detail.contains("no folder with that id")
+                || detail.contains("unknown folder")
+                || detail.contains("unknown account or folder")
+                || detail.contains("unknown tool")
+        })
+    }
 }
 
 /// Extract the tool result payload from a JSON-RPC response body.
@@ -285,6 +298,7 @@ pub struct MessageSummary {
     pub starred: bool,
     pub has_attachments: bool,
     pub tags: Vec<String>,
+    pub thread_id: String,
     pub thread_count: i64,
     pub draft: bool,
 }
@@ -697,15 +711,19 @@ pub fn resolve_query_intent(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReaderLabels {
     pub open_in_gofer: String,
+    pub open_conversation_in_gofer: String,
     pub copy_subject: String,
     pub copy_sender_email: String,
     pub copy_recipient_email: String,
     pub mark_read: String,
     pub mark_unread: String,
+    pub mark_thread_read: String,
+    pub mark_thread_unread: String,
     pub refresh: String,
     pub truncated: String,
     pub empty_body: String,
     pub unread: String,
+    pub thread_count: String,
     pub attachments: String,
     pub starred: String,
 }
@@ -727,6 +745,7 @@ pub struct ReaderMessage {
     pub read: bool,
     pub starred: bool,
     pub has_attachments: bool,
+    pub thread_count: i64,
     pub truncated: bool,
 }
 
@@ -785,11 +804,24 @@ pub fn build_reader_document(message: &ReaderMessage, labels: &ReaderLabels) -> 
         }));
     }
 
+    let has_conversation = message.thread_count > 1;
+    let open_label = if has_conversation {
+        &labels.open_conversation_in_gofer
+    } else {
+        &labels.open_in_gofer
+    };
+
     let mut tags = Vec::new();
     if !message.read {
         tags.push(serde_json::json!({
             "type": "tag",
             "props": {"text": labels.unread}
+        }));
+    }
+    if has_conversation {
+        tags.push(serde_json::json!({
+            "type": "tag",
+            "props": {"text": labels.thread_count.replace("{count}", &message.thread_count.to_string())}
         }));
     }
     if message.has_attachments {
@@ -818,61 +850,79 @@ pub fn build_reader_document(message: &ReaderMessage, labels: &ReaderLabels) -> 
     } else {
         &labels.mark_read
     };
+    let mut toolbar = vec![
+        serde_json::json!({
+            "type": "button",
+            "key": "open_gofer",
+            "props": {
+                "label": open_label,
+                "variant": "primary",
+                "onPress": {"$handler": "open_gofer"}
+            }
+        }),
+        serde_json::json!({
+            "type": "button",
+            "key": "toggle_read",
+            "props": {
+                "label": mark_label,
+                "onPress": {"$handler": "toggle_read"}
+            }
+        }),
+    ];
+    if has_conversation {
+        let mark_thread_label = if message.read {
+            &labels.mark_thread_unread
+        } else {
+            &labels.mark_thread_read
+        };
+        toolbar.push(serde_json::json!({
+            "type": "button",
+            "key": "toggle_thread_read",
+            "props": {
+                "label": mark_thread_label,
+                "onPress": {"$handler": "toggle_thread_read"}
+            }
+        }));
+    }
+    toolbar.extend([
+        serde_json::json!({
+            "type": "button",
+            "key": "copy_subject",
+            "props": {
+                "label": labels.copy_subject,
+                "onPress": {"$handler": "copy_subject"}
+            }
+        }),
+        serde_json::json!({
+            "type": "button",
+            "key": "copy_sender_email",
+            "props": {
+                "label": labels.copy_sender_email,
+                "onPress": {"$handler": "copy_sender_email"}
+            }
+        }),
+        serde_json::json!({
+            "type": "button",
+            "key": "copy_recipient_email",
+            "props": {
+                "label": labels.copy_recipient_email,
+                "onPress": {"$handler": "copy_recipient_email"}
+            }
+        }),
+        serde_json::json!({
+            "type": "button",
+            "key": "refresh",
+            "props": {
+                "label": labels.refresh,
+                "onPress": {"$handler": "refresh"}
+            }
+        }),
+    ]);
     children.push(serde_json::json!({
         "type": "row",
         "key": "toolbar",
         "props": {"wrap": true, "style": {"gap": 8, "alignItems": "center"}},
-        "children": [
-            {
-                "type": "button",
-                "key": "open_gofer",
-                "props": {
-                    "label": labels.open_in_gofer,
-                    "variant": "primary",
-                    "onPress": {"$handler": "open_gofer"}
-                }
-            },
-            {
-                "type": "button",
-                "key": "toggle_read",
-                "props": {
-                    "label": mark_label,
-                    "onPress": {"$handler": "toggle_read"}
-                }
-            },
-            {
-                "type": "button",
-                "key": "copy_subject",
-                "props": {
-                    "label": labels.copy_subject,
-                    "onPress": {"$handler": "copy_subject"}
-                }
-            },
-            {
-                "type": "button",
-                "key": "copy_sender_email",
-                "props": {
-                    "label": labels.copy_sender_email,
-                    "onPress": {"$handler": "copy_sender_email"}
-                }
-            },
-            {
-                "type": "button",
-                "key": "copy_recipient_email",
-                "props": {
-                    "label": labels.copy_recipient_email,
-                    "onPress": {"$handler": "copy_recipient_email"}
-                }
-            },
-            {
-                "type": "button",
-                "key": "refresh",
-                "props": {
-                    "label": labels.refresh,
-                    "onPress": {"$handler": "refresh"}
-                }
-            }
-        ]
+        "children": toolbar
     }));
     children.push(serde_json::json!({"type": "divider"}));
 
@@ -911,7 +961,7 @@ pub fn build_reader_document(message: &ReaderMessage, labels: &ReaderLabels) -> 
                 {
                     "type": "button",
                     "props": {
-                        "label": labels.open_in_gofer,
+                        "label": open_label,
                         "variant": "outline",
                         "onPress": {"$handler": "open_gofer"}
                     }
@@ -1079,6 +1129,29 @@ mod tests {
     }
 
     #[test]
+    fn unsupported_list_messages_errors_are_recognized() {
+        for detail in [
+            "no folder with that ID (see list_folders)",
+            "unknown folder",
+            "unknown tool",
+            "unknown account or folder to search (see list_accounts and list_folders)",
+        ] {
+            let error = McpError::Tool(detail.to_string());
+            assert!(error.is_list_messages_unsupported(), "{detail}");
+        }
+    }
+
+    #[test]
+    fn other_list_messages_errors_do_not_trigger_fallback() {
+        let scope = McpError::Tool(
+            "this token does not allow it: it needs the \"mail.read\" scope".to_string(),
+        );
+        assert!(!scope.is_list_messages_unsupported());
+        assert!(!McpError::Auth("invalid token".to_string()).is_list_messages_unsupported());
+        assert!(!McpError::Network("offline".to_string()).is_list_messages_unsupported());
+    }
+
+    #[test]
     fn parse_tool_result_reports_json_rpc_errors() {
         let body = r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"unknown tool"}}"#;
         assert_eq!(
@@ -1104,7 +1177,7 @@ mod tests {
                 "from":{"name":"Alice","email":"alice@example.com"},
                 "to":[{"email":"me@example.com"}],
                 "subject":"Hello","preview":"Hi there","read":false,
-                "has_attachments":true
+                "has_attachments":true,"thread_id":"thread-1","thread_count":3
             }],"total":1}"#,
         )
         .unwrap();
@@ -1112,7 +1185,21 @@ mod tests {
         assert_eq!(page.total, 1);
         assert_eq!(page.messages[0].from.label(), "Alice <alice@example.com>");
         assert!(page.messages[0].has_attachments);
+        assert_eq!(page.messages[0].thread_id, "thread-1");
+        assert_eq!(page.messages[0].thread_count, 3);
         assert_eq!(format_date(&page.messages[0].date), "2026-12-14 21:03");
+    }
+
+    #[test]
+    fn message_without_thread_fields_defaults_them() {
+        let value: Value = serde_json::from_str(
+            r#"{"id":"42","account_id":"a1","subject":"Hello",
+                "from":{"email":"alice@example.com"},"date":"","read":false}"#,
+        )
+        .unwrap();
+        let message: MessageSummary = serde_json::from_value(value).unwrap();
+        assert!(message.thread_id.is_empty());
+        assert_eq!(message.thread_count, 0);
     }
 
     #[test]
@@ -1252,15 +1339,19 @@ mod tests {
     fn sample_reader_labels() -> ReaderLabels {
         ReaderLabels {
             open_in_gofer: "Open in Gofer".to_string(),
+            open_conversation_in_gofer: "Open conversation in Gofer".to_string(),
             copy_subject: "Copy subject".to_string(),
             copy_sender_email: "Copy sender email".to_string(),
             copy_recipient_email: "Copy recipient email".to_string(),
             mark_read: "Mark as read".to_string(),
             mark_unread: "Mark as unread".to_string(),
+            mark_thread_read: "Mark conversation as read".to_string(),
+            mark_thread_unread: "Mark conversation as unread".to_string(),
             refresh: "Refresh".to_string(),
             truncated: "Truncated".to_string(),
             empty_body: "(No body)".to_string(),
             unread: "Unread".to_string(),
+            thread_count: "{count} in conversation".to_string(),
             attachments: "attachment".to_string(),
             starred: "starred".to_string(),
         }
@@ -1285,6 +1376,7 @@ mod tests {
             read: false,
             starred: true,
             has_attachments: true,
+            thread_count: 1,
             truncated: false,
         }
     }
@@ -1378,6 +1470,26 @@ mod tests {
         assert!(text.contains("1\\. \\*not italic\\*"));
         assert!(text.contains("<https://example.com/a_b>"));
         assert!(text.contains(" for details\\."));
+    }
+
+    #[test]
+    fn reader_document_shows_conversation_controls_only_for_threads() {
+        let labels = sample_reader_labels();
+        let single = sample_reader_message();
+        let single_document = build_reader_document(&single, &labels);
+        assert!(!single_document.contains("\"key\":\"toggle_thread_read\""));
+        assert!(!single_document.contains("in conversation"));
+        assert!(single_document.contains("Open in Gofer"));
+        assert!(!single_document.contains("Open conversation in Gofer"));
+
+        let mut thread = sample_reader_message();
+        thread.thread_count = 3;
+        let thread_document = build_reader_document(&thread, &labels);
+        assert!(thread_document.contains("3 in conversation"));
+        assert!(thread_document.contains("\"key\":\"toggle_thread_read\""));
+        assert!(thread_document.contains("Mark conversation as read"));
+        assert!(thread_document.contains("Open conversation in Gofer"));
+        assert!(!thread_document.contains("Open in Gofer"));
     }
 
     #[test]

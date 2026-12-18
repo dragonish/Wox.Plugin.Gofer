@@ -14,9 +14,10 @@ New mail in attention items:
 
 ## Features
 
-- List all messages or only unread messages, with an unread summary and per-account breakdown
+- List recent mail or unread mail, grouped into conversations on Gofer v0.28.0 or later, with an unread summary and per-account breakdown
 - Search messages by keyword, with sender, account, date, and content previews
-- Unread, attachment (📎), and starred (★) markers on message results
+- Unread, attachment (📎), starred (★), and conversation-size markers on message results
+- Mark a whole conversation as read or unread, and open the full conversation in Gofer (conversation-level actions require Gofer v0.28.0 or later)
 - Read messages in a standalone window with HTML rendering, mark as read/unread, copy subject/sender/recipient, and refresh
 - Poll Gofer in the background for new unread mail
 - Push each new unread message to Wox attention items, with an optional Toast notification
@@ -62,23 +63,24 @@ Trigger the plugin with the `mail` keyword:
 
 | Query | Description |
 | --- | --- |
-| `mail` or `mail all` | Show all recent mail with a total and unread count |
-| `mail unread` | Show the unread count, per-account breakdown, and unread messages |
-| `mail search <keyword>` | Search messages by keyword |
+| `mail` or `mail all` | Show recent mail; on Gofer v0.28.0 or later each row is a conversation with its message count |
+| `mail unread` | Show the unread count, per-account breakdown, and unread mail (conversations on Gofer v0.28.0 or later) |
+| `mail search <keyword>` | Search individual messages by keyword; Gofer's search does not return conversation counts yet |
 | `mail <keyword>` | Quick search messages by keyword |
 
 ### Message actions
 
 Select a message result to see its preview, then use:
 
-- **Open in Gofer** (default): open the message in the Gofer web interface
+- **Open in Gofer** (default): open the message in the Gofer web interface; for a conversation with more than one message, this becomes **Open conversation in Gofer** and opens the full conversation in Gofer
 - **View in window**: open the message in a standalone Wox reader window
 - **Mark as read** / **Mark as unread**
+- **Mark conversation as read** / **Mark conversation as unread**: shown for messages in a conversation with more than one message (Gofer v0.28.0 or later)
 - **Copy subject**
 - **Copy sender email**
 - **Copy recipient email**
 
-The reader window also supports opening in Gofer, copying subject/sender/recipient, toggling read state, and refreshing the message. Message bodies longer than 20,000 characters are truncated with a notice to read the full message in Gofer.
+Messages in a multi-message conversation show an **N in conversation** marker. The reader window also supports opening in Gofer, copying subject/sender/recipient, toggling read state, marking the whole conversation read or unread, and refreshing the message. Message bodies longer than 20,000 characters are truncated with a notice to read the full message in Gofer. Opening a full conversation in Gofer requires Gofer's **Group conversations** setting to be enabled.
 
 ## Attention items and notifications
 
