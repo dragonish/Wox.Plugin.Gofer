@@ -1002,7 +1002,7 @@ pub const WIDGET_UNREAD_SUMMARY: &str = "unread-summary";
 /// Upper bound of items/metrics Wox renders for one snapshot.
 pub const WIDGET_MAX_ITEMS: usize = 12;
 /// Default number of messages shown by the list card.
-pub const WIDGET_DEFAULT_LIMIT: usize = 8;
+pub const WIDGET_DEFAULT_LIMIT: usize = 3;
 
 const WIDGET_SETTING_UNREAD_ONLY: &str = "unread_only";
 const WIDGET_SETTING_LIMIT: &str = "limit";
@@ -1048,7 +1048,7 @@ impl Default for WidgetListSettings {
     }
 }
 
-/// Parse the list card message limit, defaulting to 8 and clamping to 1..=12.
+/// Parse the list card message limit, defaulting to 3 and clamping to 1..=12.
 pub fn parse_widget_limit(value: &str) -> usize {
     value
         .trim()
@@ -2112,8 +2112,8 @@ mod tests {
 
     #[test]
     fn widget_list_settings_parse_and_clamp() {
-        assert_eq!(parse_widget_limit(""), 8);
-        assert_eq!(parse_widget_limit("abc"), 8);
+        assert_eq!(parse_widget_limit(""), 3);
+        assert_eq!(parse_widget_limit("abc"), 3);
         assert_eq!(parse_widget_limit("0"), 1);
         assert_eq!(parse_widget_limit("12"), 12);
         assert_eq!(parse_widget_limit("50"), 12);

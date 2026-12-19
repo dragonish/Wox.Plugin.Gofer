@@ -55,7 +55,7 @@
                     "Value": {
                         "Key": "limit",
                         "Label": "i18n:widget_setting_limit",
-                        "DefaultValue": "8",
+                        "DefaultValue": "3",
                         "Tooltip": "i18n:widget_setting_limit_tooltip"
                     }
                 }
@@ -311,7 +311,7 @@
             "widget_setting_unread_only": "Unread mail only",
             "widget_setting_unread_only_tooltip": "When off, shows recent mail including read messages.",
             "widget_setting_limit": "Messages shown",
-            "widget_setting_limit_tooltip": "Maximum number of messages in this card. Default 8, range 1-12.",
+            "widget_setting_limit_tooltip": "Maximum number of messages in this card. Default 3, range 1-12.",
             "action_show_all_unread": "Show all unread",
             "widget_unread_total": "All unread",
             "widget_unread_count": "{count} unread",
@@ -407,7 +407,7 @@
             "widget_setting_unread_only": "仅显示未读邮件",
             "widget_setting_unread_only_tooltip": "关闭后显示最近邮件（包括已读邮件）。",
             "widget_setting_limit": "显示邮件数量",
-            "widget_setting_limit_tooltip": "此卡片最多显示多少封邮件。默认 8，范围 1-12。",
+            "widget_setting_limit_tooltip": "此卡片最多显示多少封邮件。默认 3，范围 1-12。",
             "action_show_all_unread": "查看全部未读",
             "widget_unread_total": "全部未读",
             "widget_unread_count": "{count} 封未读",

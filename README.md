@@ -87,7 +87,7 @@ Messages in a multi-message conversation show an **N in conversation** marker. T
 
 On Wox 2.5.3 or later, Gofer provides two widgets for the Wox homepage. Enable **Enable widgets** under **Settings > General > Start page** and add them from **Manage widgets** (or search `widgets`):
 
-- **Unread mail**: a list of unread messages with subject, sender, conversation size, attachment/starred markers, time, and account. Select a message to open it in Gofer, view it in the Wox reader window, or mark it (or its conversation) as read or unread. The card actions open Gofer or jump to the `mail unread` query. Per-card settings let you show recent mail including read messages and choose how many messages (1–12, default 8) the card shows.
+- **Unread mail**: a list of unread messages with subject, sender, conversation size, attachment/starred markers, time, and account. Select a message to open it in Gofer, view it in the Wox reader window, or mark it (or its conversation) as read or unread. The card actions open Gofer or jump to the `mail unread` query. Per-card settings let you show recent mail including read messages and choose how many messages (1–12, default 3) the card shows.
 - **Unread overview**: total unread mail and per-account unread counts from Gofer's unread summary. Select the card to jump to `mail unread` or open Gofer.
 
 Both widgets refresh when the homepage opens and every 60 seconds when background refresh is enabled for the card. When Gofer cannot be reached, the last successful card content stays visible and the error detail is available from Wox's widget error view. If network access to your Gofer host has not been approved yet, the card offers an **Approve network access** action.
