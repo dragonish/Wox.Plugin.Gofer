@@ -2,10 +2,14 @@
 //! parsing, mail models and new-mail detection. Nothing in this module
 //! talks to Wox, so it can be unit tested on the host.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::Value;
+use wox_plugin::{
+    WidgetAction, WidgetColor, WidgetEmptyState, WidgetItem, WidgetMetric, WidgetSnapshot,
+    WidgetTextSpan,
+};
 
 /// A normalized Gofer address derived from the user's setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -989,6 +993,537 @@ pub fn build_reader_document(message: &ReaderMessage, labels: &ReaderLabels) -> 
     .to_string()
 }
 
+// ---- homepage widgets ----
+
+/// Widget declaration id for the unread/recent mail list card.
+pub const WIDGET_UNREAD_MAIL: &str = "unread-mail";
+/// Widget declaration id for the unread stats card.
+pub const WIDGET_UNREAD_SUMMARY: &str = "unread-summary";
+/// Upper bound of items/metrics Wox renders for one snapshot.
+pub const WIDGET_MAX_ITEMS: usize = 12;
+/// Default number of messages shown by the list card.
+pub const WIDGET_DEFAULT_LIMIT: usize = 8;
+
+const WIDGET_SETTING_UNREAD_ONLY: &str = "unread_only";
+const WIDGET_SETTING_LIMIT: &str = "limit";
+
+/// Stable widget action ids understood by `run_widget_action`.
+pub const ACTION_OPEN_GOFER: &str = "open-gofer";
+pub const ACTION_OPEN_UNREAD_QUERY: &str = "open-unread-query";
+pub const ACTION_APPROVE_NETWORK: &str = "approve-network";
+
+const ACTION_TITLE_OPEN_GOFER: &str = "i18n:action_open_gofer";
+const ACTION_TITLE_SHOW_ALL_UNREAD: &str = "i18n:action_show_all_unread";
+const ACTION_TITLE_APPROVE_NETWORK: &str = "i18n:action_approve_network";
+const ACTION_TITLE_OPEN_IN_GOFER: &str = "i18n:action_open_in_gofer";
+const ACTION_TITLE_OPEN_CONVERSATION: &str = "i18n:action_open_conversation_in_gofer";
+const ACTION_TITLE_VIEW_IN_WINDOW: &str = "i18n:action_view_in_window";
+const ACTION_TITLE_MARK_READ: &str = "i18n:action_mark_read";
+const ACTION_TITLE_MARK_UNREAD: &str = "i18n:action_mark_unread";
+const ACTION_TITLE_MARK_THREAD_READ: &str = "i18n:action_mark_thread_read";
+const ACTION_TITLE_MARK_THREAD_UNREAD: &str = "i18n:action_mark_thread_unread";
+
+const EMPTY_TITLE_UNREAD: &str = "i18n:widget_empty_unread_title";
+const EMPTY_SUBTITLE_UNREAD: &str = "i18n:widget_empty_unread_subtitle";
+const EMPTY_TITLE_ALL: &str = "i18n:widget_empty_all_title";
+const EMPTY_SUBTITLE_ALL: &str = "i18n:widget_empty_all_subtitle";
+const I18N_NO_SUBJECT: &str = "i18n:no_subject";
+const I18N_UNREAD_MARKER: &str = "i18n:tail_unread";
+const I18N_UNREAD_TOTAL: &str = "i18n:widget_unread_total";
+const WIDGET_ICON: &str = "relative:images/app.svg";
+
+/// Per-instance settings of the unread/recent mail list widget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WidgetListSettings {
+    pub unread_only: bool,
+    pub limit: usize,
+}
+
+impl Default for WidgetListSettings {
+    fn default() -> Self {
+        Self {
+            unread_only: true,
+            limit: WIDGET_DEFAULT_LIMIT,
+        }
+    }
+}
+
+/// Parse the list card message limit, defaulting to 8 and clamping to 1..=12.
+pub fn parse_widget_limit(value: &str) -> usize {
+    value
+        .trim()
+        .parse::<usize>()
+        .unwrap_or(WIDGET_DEFAULT_LIMIT)
+        .clamp(1, WIDGET_MAX_ITEMS)
+}
+
+/// Parse the list card instance settings supplied by Wox.
+pub fn parse_widget_list_settings(settings: &HashMap<String, String>) -> WidgetListSettings {
+    let unread_only = settings
+        .get(WIDGET_SETTING_UNREAD_ONLY)
+        .map(|value| parse_bool_setting(value, true))
+        .unwrap_or(true);
+    let limit = settings
+        .get(WIDGET_SETTING_LIMIT)
+        .map(|value| parse_widget_limit(value))
+        .unwrap_or(WIDGET_DEFAULT_LIMIT);
+    WidgetListSettings { unread_only, limit }
+}
+
+/// A widget action decoded from its stable snapshot action id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WidgetActionId {
+    OpenGofer,
+    OpenUnreadQuery,
+    ApproveNetwork,
+    OpenMessage {
+        folder_id: String,
+        message_id: String,
+    },
+    OpenReader {
+        message_id: String,
+    },
+    MarkMessage {
+        message_id: String,
+        read: bool,
+        thread: bool,
+    },
+}
+
+pub fn encode_open_message_action(folder_id: &str, message_id: &str) -> String {
+    format!(
+        "open/{}/{}",
+        percent_encode_segment(folder_id),
+        percent_encode_segment(message_id)
+    )
+}
+
+pub fn encode_reader_action(message_id: &str) -> String {
+    format!("reader/{}", percent_encode_segment(message_id))
+}
+
+pub fn encode_mark_action(message_id: &str, read: bool, thread: bool) -> String {
+    let prefix = match (thread, read) {
+        (false, true) => "mark-read",
+        (false, false) => "mark-unread",
+        (true, true) => "mark-thread-read",
+        (true, false) => "mark-thread-unread",
+    };
+    format!("{prefix}/{}", percent_encode_segment(message_id))
+}
+
+/// Parse a widget action id. Unknown or malformed ids return `None`.
+pub fn parse_widget_action_id(raw: &str) -> Option<WidgetActionId> {
+    let raw = raw.trim();
+    match raw {
+        ACTION_OPEN_GOFER => return Some(WidgetActionId::OpenGofer),
+        ACTION_OPEN_UNREAD_QUERY => return Some(WidgetActionId::OpenUnreadQuery),
+        ACTION_APPROVE_NETWORK => return Some(WidgetActionId::ApproveNetwork),
+        _ => {}
+    }
+    let (prefix, rest) = raw.split_once('/')?;
+    match prefix {
+        "open" => {
+            let (folder, message) = rest.split_once('/')?;
+            let folder_id = percent_decode_segment(folder)?;
+            let message_id = percent_decode_segment(message)?;
+            if message_id.is_empty() {
+                return None;
+            }
+            Some(WidgetActionId::OpenMessage {
+                folder_id,
+                message_id,
+            })
+        }
+        "reader" => {
+            let message_id = percent_decode_segment(rest)?;
+            if message_id.is_empty() {
+                None
+            } else {
+                Some(WidgetActionId::OpenReader { message_id })
+            }
+        }
+        "mark-read" | "mark-unread" | "mark-thread-read" | "mark-thread-unread" => {
+            let message_id = percent_decode_segment(rest)?;
+            if message_id.is_empty() {
+                return None;
+            }
+            let (thread, read) = match prefix {
+                "mark-read" => (false, true),
+                "mark-unread" => (false, false),
+                "mark-thread-read" => (true, true),
+                _ => (true, false),
+            };
+            Some(WidgetActionId::MarkMessage {
+                message_id,
+                read,
+                thread,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn percent_decode_segment(segment: &str) -> Option<String> {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            if index + 2 >= bytes.len() {
+                return None;
+            }
+            let high = hex_value(bytes[index + 1])?;
+            let low = hex_value(bytes[index + 2])?;
+            out.push(high * 16 + low);
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Build the query used by the "Show all unread" widget action.
+pub fn unread_query(trigger_keyword: &str) -> String {
+    let keyword = trigger_keyword.trim();
+    if keyword.is_empty() {
+        "mail unread".to_string()
+    } else {
+        format!("{keyword} unread")
+    }
+}
+
+/// `2026-12-14T21:03:44+08:00` -> `12-14 21:03` for compact widget accessories.
+pub fn format_short_date(rfc3339: &str) -> String {
+    let bytes = rfc3339.as_bytes();
+    if bytes.len() >= 16 && bytes.get(10) == Some(&b'T') {
+        format!("{} {}", &rfc3339[5..10], &rfc3339[11..16])
+    } else {
+        rfc3339.to_string()
+    }
+}
+
+/// One account row of the unread stats widget.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetAccountStat {
+    pub id: String,
+    pub label: String,
+    pub unread: i64,
+}
+
+/// Accounts with unread mail, sorted so the busiest account appears first.
+pub fn unread_account_stats(summary: &UnreadSummary) -> Vec<WidgetAccountStat> {
+    let mut used = HashSet::new();
+    let mut rows = Vec::new();
+    for (index, account) in summary.accounts.iter().enumerate() {
+        if account.unread <= 0 {
+            continue;
+        }
+        let fallback = format!("account-{index}");
+        let account_id = account.account_id.trim();
+        let base = if account_id.is_empty() {
+            fallback.clone()
+        } else {
+            format!("account-{account_id}")
+        };
+        let mut id = base.clone();
+        let mut suffix = 1;
+        while !used.insert(id.clone()) {
+            id = format!("{base}-{suffix}");
+            suffix += 1;
+        }
+        let label = if !account.name.trim().is_empty() {
+            account.name.trim().to_string()
+        } else if !account_id.is_empty() {
+            account_id.to_string()
+        } else {
+            fallback
+        };
+        rows.push(WidgetAccountStat {
+            id,
+            label,
+            unread: account.unread,
+        });
+    }
+    rows.sort_by(|a, b| {
+        b.unread
+            .cmp(&a.unread)
+            .then_with(|| a.label.cmp(&b.label))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    rows
+}
+
+fn widget_action(id: impl Into<String>, title: impl Into<String>) -> WidgetAction {
+    WidgetAction {
+        id: id.into(),
+        title: title.into(),
+        ..Default::default()
+    }
+}
+
+fn text_span(text: impl Into<String>) -> WidgetTextSpan {
+    WidgetTextSpan {
+        text: text.into(),
+        ..Default::default()
+    }
+}
+
+fn secondary_span(text: impl Into<String>) -> WidgetTextSpan {
+    WidgetTextSpan {
+        text: text.into(),
+        color: Some(WidgetColor::Value("$textSecondary".to_string())),
+        ..Default::default()
+    }
+}
+
+fn card_actions() -> (Vec<WidgetAction>, Vec<String>) {
+    (
+        vec![
+            widget_action(ACTION_OPEN_UNREAD_QUERY, ACTION_TITLE_SHOW_ALL_UNREAD),
+            widget_action(ACTION_OPEN_GOFER, ACTION_TITLE_OPEN_GOFER),
+        ],
+        vec![
+            ACTION_OPEN_UNREAD_QUERY.to_string(),
+            ACTION_OPEN_GOFER.to_string(),
+        ],
+    )
+}
+
+fn widget_empty_state(title: &str, subtitle: Option<&str>) -> WidgetEmptyState {
+    WidgetEmptyState {
+        title: title.to_string(),
+        subtitle: subtitle.map(str::to_string),
+        ..Default::default()
+    }
+}
+
+fn account_display(accounts: &HashMap<String, String>, account_id: &str) -> String {
+    accounts
+        .get(account_id)
+        .cloned()
+        .unwrap_or_else(|| account_id.to_string())
+}
+
+/// Input for building the unread/recent mail list snapshot.
+pub struct UnreadListSnapshotInput<'a> {
+    pub instance_id: &'a str,
+    pub messages: &'a [MessageSummary],
+    pub accounts: &'a HashMap<String, String>,
+    pub unread_only: bool,
+    pub limit: usize,
+    /// Localized "{count} unread" text for the card header.
+    pub title_accessory: String,
+    /// Localized "{count} in conversation" pattern.
+    pub thread_count_pattern: &'a str,
+}
+
+/// Build a `list` template snapshot for the unread/recent mail card.
+pub fn build_unread_list_snapshot(input: &UnreadListSnapshotInput) -> WidgetSnapshot {
+    let (card_actions_list, card_action_ids) = card_actions();
+    let mut actions = card_actions_list;
+    let mut items = Vec::new();
+    let mut seen_ids = HashSet::new();
+    let limit = input.limit.clamp(1, WIDGET_MAX_ITEMS);
+
+    for message in input.messages {
+        if items.len() >= limit {
+            break;
+        }
+        if message.id.trim().is_empty() || !seen_ids.insert(message.id.clone()) {
+            continue;
+        }
+
+        let open_id = encode_open_message_action(&message.folder_id, &message.id);
+        let reader_id = encode_reader_action(&message.id);
+        let target_read = !message.read;
+        let mark_id = encode_mark_action(&message.id, target_read, false);
+        let thread_id =
+            (message.thread_count > 1).then(|| encode_mark_action(&message.id, target_read, true));
+
+        actions.push(widget_action(
+            &open_id,
+            if message.thread_count > 1 {
+                ACTION_TITLE_OPEN_CONVERSATION
+            } else {
+                ACTION_TITLE_OPEN_IN_GOFER
+            },
+        ));
+        actions.push(widget_action(&reader_id, ACTION_TITLE_VIEW_IN_WINDOW));
+        actions.push(widget_action(
+            &mark_id,
+            if target_read {
+                ACTION_TITLE_MARK_READ
+            } else {
+                ACTION_TITLE_MARK_UNREAD
+            },
+        ));
+        let mut action_ids = vec![open_id.clone(), reader_id, mark_id];
+        if let Some(thread_id) = thread_id {
+            actions.push(widget_action(
+                &thread_id,
+                if target_read {
+                    ACTION_TITLE_MARK_THREAD_READ
+                } else {
+                    ACTION_TITLE_MARK_THREAD_UNREAD
+                },
+            ));
+            action_ids.push(thread_id);
+        }
+
+        let mut accessories = Vec::new();
+        if !input.unread_only && !message.read {
+            accessories.push(text_span(I18N_UNREAD_MARKER));
+        }
+        if message.thread_count > 1 {
+            accessories.push(text_span(
+                input
+                    .thread_count_pattern
+                    .replace("{count}", &message.thread_count.to_string()),
+            ));
+        }
+        if message.has_attachments {
+            accessories.push(text_span("📎"));
+        }
+        if message.starred {
+            accessories.push(text_span("★"));
+        }
+        let date = format_short_date(&message.date);
+        if !date.trim().is_empty() {
+            accessories.push(secondary_span(date));
+        }
+        let account = account_display(input.accounts, &message.account_id);
+        if !account.trim().is_empty() {
+            accessories.push(secondary_span(account));
+        }
+
+        let subject = if message.subject.trim().is_empty() {
+            I18N_NO_SUBJECT.to_string()
+        } else {
+            message.subject.clone()
+        };
+        let subtitle = message.from.label();
+        items.push(WidgetItem {
+            id: message.id.clone(),
+            title: subject,
+            subtitle: (!subtitle.trim().is_empty()).then_some(subtitle),
+            accessories: (!accessories.is_empty()).then_some(accessories),
+            action_id: Some(open_id),
+            action_ids: Some(action_ids),
+            ..Default::default()
+        });
+    }
+
+    let empty_state = items.is_empty().then(|| {
+        if input.unread_only {
+            widget_empty_state(EMPTY_TITLE_UNREAD, Some(EMPTY_SUBTITLE_UNREAD))
+        } else {
+            widget_empty_state(EMPTY_TITLE_ALL, Some(EMPTY_SUBTITLE_ALL))
+        }
+    });
+
+    WidgetSnapshot {
+        instance_id: input.instance_id.to_string(),
+        title_accessory: Some(vec![text_span(input.title_accessory.clone())]),
+        items: Some(items),
+        actions: Some(actions),
+        card_action_ids: Some(card_action_ids),
+        empty_state,
+        ..Default::default()
+    }
+}
+
+/// Input for building the unread summary stats snapshot.
+pub struct UnreadSummarySnapshotInput<'a> {
+    pub instance_id: &'a str,
+    pub summary: &'a UnreadSummary,
+    pub fetched_at_ms: Option<i64>,
+}
+
+/// Build a `stats` template snapshot for the unread overview card.
+pub fn build_unread_summary_snapshot(input: &UnreadSummarySnapshotInput) -> WidgetSnapshot {
+    let (action_list, card_action_ids) = card_actions();
+    let account_rows = unread_account_stats(input.summary);
+    let mut stats = Vec::new();
+    if input.summary.unread > 0 || !account_rows.is_empty() {
+        stats.push(WidgetMetric {
+            id: Some("total".to_string()),
+            label: Some(I18N_UNREAD_TOTAL.to_string()),
+            value: Some(input.summary.unread.max(0).to_string()),
+            icon: Some(WIDGET_ICON.to_string()),
+            ..Default::default()
+        });
+        for row in account_rows {
+            stats.push(WidgetMetric {
+                id: Some(row.id),
+                label: Some(row.label),
+                value: Some(row.unread.to_string()),
+                ..Default::default()
+            });
+        }
+    }
+    let empty_state = stats
+        .is_empty()
+        .then(|| widget_empty_state(EMPTY_TITLE_UNREAD, Some(EMPTY_SUBTITLE_UNREAD)));
+
+    WidgetSnapshot {
+        instance_id: input.instance_id.to_string(),
+        updated_at_ms: input.fetched_at_ms,
+        stats: Some(stats),
+        actions: Some(action_list),
+        card_action_ids: Some(card_action_ids),
+        empty_state,
+        ..Default::default()
+    }
+}
+
+/// Build a valid empty snapshot that guides the user (not configured, permission
+/// blocked, auth failed). Optionally exposes the `approve-network` card action.
+pub fn widget_guidance_snapshot(
+    instance_id: &str,
+    title: &str,
+    subtitle: Option<&str>,
+    approve_network: bool,
+) -> WidgetSnapshot {
+    let mut actions = Vec::new();
+    let mut card_action_ids = Vec::new();
+    if approve_network {
+        actions.push(widget_action(
+            ACTION_APPROVE_NETWORK,
+            ACTION_TITLE_APPROVE_NETWORK,
+        ));
+        card_action_ids.push(ACTION_APPROVE_NETWORK.to_string());
+    }
+    WidgetSnapshot {
+        instance_id: instance_id.to_string(),
+        empty_state: Some(widget_empty_state(title, subtitle)),
+        actions: Some(actions),
+        card_action_ids: Some(card_action_ids),
+        ..Default::default()
+    }
+}
+
+/// Build a failed snapshot: Wox keeps the last successful card content and shows
+/// the error detail.
+pub fn widget_error_snapshot(instance_id: &str, detail: &str) -> WidgetSnapshot {
+    WidgetSnapshot {
+        instance_id: instance_id.to_string(),
+        error: Some(detail.to_string()),
+        ..Default::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1517,5 +2052,377 @@ mod tests {
             resolve_query_intent("search", "  ", Some("  ")),
             QueryIntent::InvalidArgument(ArgumentError::MissingKeyword)
         );
+    }
+
+    fn sample_widget_message(id: &str, read: bool, thread_count: i64) -> MessageSummary {
+        MessageSummary {
+            id: id.to_string(),
+            account_id: "acc-1".to_string(),
+            folder_id: "inbox/1".to_string(),
+            date: "2026-12-14T21:03:44+08:00".to_string(),
+            from: Address {
+                name: "Alice".to_string(),
+                email: "alice@example.com".to_string(),
+            },
+            subject: "Hello".to_string(),
+            preview: "Hi".to_string(),
+            read,
+            starred: true,
+            has_attachments: true,
+            thread_count,
+            ..Default::default()
+        }
+    }
+
+    fn assert_widget_refs_resolve(snapshot: &WidgetSnapshot) {
+        let action_list = snapshot.actions.as_deref().unwrap_or(&[]);
+        let action_ids: HashSet<&str> = action_list
+            .iter()
+            .map(|action| action.id.as_str())
+            .collect();
+        assert_eq!(action_ids.len(), action_list.len(), "duplicate action id");
+        for action in action_list {
+            assert!(!action.title.trim().is_empty(), "empty action title");
+        }
+        for id in snapshot.card_action_ids.iter().flatten() {
+            assert!(action_ids.contains(id.as_str()), "unknown card action {id}");
+        }
+        let mut item_ids = HashSet::new();
+        for item in snapshot.items.iter().flatten() {
+            if !item.id.is_empty() {
+                assert!(item_ids.insert(item.id.as_str()), "duplicate item id");
+            }
+            if let Some(action_id) = &item.action_id {
+                assert!(action_ids.contains(action_id.as_str()));
+            }
+            for id in item.action_ids.iter().flatten() {
+                assert!(action_ids.contains(id.as_str()), "unknown item action {id}");
+            }
+        }
+        let mut metric_ids = HashSet::new();
+        for metric in snapshot.stats.iter().flatten() {
+            if let Some(id) = &metric.id {
+                assert!(metric_ids.insert(id.as_str()), "duplicate metric id");
+            }
+            for id in metric.action_ids.iter().flatten() {
+                assert!(action_ids.contains(id.as_str()));
+            }
+        }
+    }
+
+    #[test]
+    fn widget_list_settings_parse_and_clamp() {
+        assert_eq!(parse_widget_limit(""), 8);
+        assert_eq!(parse_widget_limit("abc"), 8);
+        assert_eq!(parse_widget_limit("0"), 1);
+        assert_eq!(parse_widget_limit("12"), 12);
+        assert_eq!(parse_widget_limit("50"), 12);
+
+        let mut settings = HashMap::new();
+        assert_eq!(
+            parse_widget_list_settings(&settings),
+            WidgetListSettings::default()
+        );
+        settings.insert("unread_only".to_string(), "false".to_string());
+        settings.insert("limit".to_string(), "3".to_string());
+        assert_eq!(
+            parse_widget_list_settings(&settings),
+            WidgetListSettings {
+                unread_only: false,
+                limit: 3
+            }
+        );
+    }
+
+    #[test]
+    fn widget_action_ids_round_trip_and_reject_malformed() {
+        assert_eq!(
+            parse_widget_action_id(ACTION_OPEN_GOFER),
+            Some(WidgetActionId::OpenGofer)
+        );
+        assert_eq!(
+            parse_widget_action_id(ACTION_OPEN_UNREAD_QUERY),
+            Some(WidgetActionId::OpenUnreadQuery)
+        );
+        assert_eq!(
+            parse_widget_action_id(ACTION_APPROVE_NETWORK),
+            Some(WidgetActionId::ApproveNetwork)
+        );
+
+        let open = encode_open_message_action("inbox/1", "msg id 42");
+        assert_eq!(
+            parse_widget_action_id(&open),
+            Some(WidgetActionId::OpenMessage {
+                folder_id: "inbox/1".to_string(),
+                message_id: "msg id 42".to_string(),
+            })
+        );
+        let reader = encode_reader_action("消息 1");
+        assert_eq!(
+            parse_widget_action_id(&reader),
+            Some(WidgetActionId::OpenReader {
+                message_id: "消息 1".to_string(),
+            })
+        );
+        for (read, thread) in [(true, false), (false, false), (true, true), (false, true)] {
+            let encoded = encode_mark_action("msg/1", read, thread);
+            assert_eq!(
+                parse_widget_action_id(&encoded),
+                Some(WidgetActionId::MarkMessage {
+                    message_id: "msg/1".to_string(),
+                    read,
+                    thread,
+                })
+            );
+        }
+
+        for malformed in [
+            "",
+            "open",
+            "open/onlyfolder",
+            "open/folder/",
+            "reader/",
+            "mark-read/",
+            "mark-read/%ZZ",
+            "mark-read/%",
+            "unknown/1",
+            "save/1",
+        ] {
+            assert_eq!(parse_widget_action_id(malformed), None, "{malformed}");
+        }
+    }
+
+    #[test]
+    fn unread_query_and_short_date() {
+        assert_eq!(unread_query("mail"), "mail unread");
+        assert_eq!(unread_query("  收件 "), "收件 unread");
+        assert_eq!(unread_query("  "), "mail unread");
+        assert_eq!(
+            format_short_date("2026-12-14T21:03:44+08:00"),
+            "12-14 21:03"
+        );
+        assert_eq!(format_short_date("not a date"), "not a date");
+    }
+
+    #[test]
+    fn unread_account_stats_filters_sorts_and_falls_back() {
+        let summary = UnreadSummary {
+            unread: 13,
+            accounts: vec![
+                UnreadAccount {
+                    account_id: "a".to_string(),
+                    name: "Work".to_string(),
+                    unread: 3,
+                    folders: vec![],
+                },
+                UnreadAccount {
+                    account_id: "zero".to_string(),
+                    name: "Zero".to_string(),
+                    unread: 0,
+                    folders: vec![],
+                },
+                UnreadAccount {
+                    account_id: "b".to_string(),
+                    name: "  ".to_string(),
+                    unread: 9,
+                    folders: vec![],
+                },
+                UnreadAccount {
+                    account_id: "".to_string(),
+                    name: "".to_string(),
+                    unread: 1,
+                    folders: vec![],
+                },
+            ],
+        };
+        let rows = unread_account_stats(&summary);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].label, "b");
+        assert_eq!(rows[0].unread, 9);
+        assert_eq!(rows[1].label, "Work");
+        assert_eq!(rows[1].unread, 3);
+        assert_eq!(rows[2].label, rows[2].id);
+        assert_eq!(rows[2].unread, 1);
+        assert!(rows.iter().all(|row| row.unread > 0));
+    }
+
+    #[test]
+    fn unread_list_snapshot_builds_items_actions_and_empty_state() {
+        let accounts: HashMap<String, String> = [("acc-1".to_string(), "Work".to_string())]
+            .into_iter()
+            .collect();
+        let messages = vec![
+            sample_widget_message("m1", false, 3),
+            sample_widget_message("m1", false, 3),
+            sample_widget_message("m2", true, 1),
+        ];
+        let snapshot = build_unread_list_snapshot(&UnreadListSnapshotInput {
+            instance_id: "list-1",
+            messages: &messages,
+            accounts: &accounts,
+            unread_only: false,
+            limit: 1,
+            title_accessory: "2 unread".to_string(),
+            thread_count_pattern: "{count} in conversation",
+        });
+        assert_eq!(snapshot.instance_id, "list-1");
+        assert_eq!(
+            snapshot.title_accessory.as_ref().unwrap()[0].text,
+            "2 unread"
+        );
+        let items = snapshot.items.as_ref().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, "m1");
+        assert_eq!(items[0].title, "Hello");
+        let accessories = items[0].accessories.as_ref().unwrap();
+        assert!(accessories
+            .iter()
+            .any(|span| span.text == "3 in conversation"));
+        assert!(accessories.iter().any(|span| span.text == "12-14 21:03"));
+        assert!(accessories.iter().any(|span| span.text == "Work"));
+        assert!(accessories
+            .iter()
+            .any(|span| span.text == "i18n:tail_unread"));
+        let ids = items[0].action_ids.as_ref().unwrap();
+        assert!(ids.iter().any(|id| id.starts_with("mark-thread-read/")));
+        assert_eq!(items[0].action_id.as_deref(), Some(ids[0].as_str()));
+        assert_widget_refs_resolve(&snapshot);
+
+        let read_messages = vec![sample_widget_message("m2", true, 1)];
+        let read_snapshot = build_unread_list_snapshot(&UnreadListSnapshotInput {
+            instance_id: "list-2",
+            messages: &read_messages,
+            accounts: &accounts,
+            unread_only: true,
+            limit: 8,
+            title_accessory: "0 unread".to_string(),
+            thread_count_pattern: "{count} in conversation",
+        });
+        let read_item = &read_snapshot.items.as_ref().unwrap()[0];
+        assert!(read_item
+            .action_ids
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|id| id.starts_with("mark-unread/")));
+        assert!(!read_item
+            .accessories
+            .as_ref()
+            .unwrap()
+            .iter()
+            .any(|span| span.text == "i18n:tail_unread"));
+        assert_widget_refs_resolve(&read_snapshot);
+
+        let empty = build_unread_list_snapshot(&UnreadListSnapshotInput {
+            instance_id: "list-3",
+            messages: &[],
+            accounts: &accounts,
+            unread_only: true,
+            limit: 8,
+            title_accessory: "0 unread".to_string(),
+            thread_count_pattern: "{count} in conversation",
+        });
+        assert!(empty.items.as_ref().unwrap().is_empty());
+        assert_eq!(
+            empty.empty_state.as_ref().unwrap().title,
+            "i18n:widget_empty_unread_title"
+        );
+        assert_widget_refs_resolve(&empty);
+
+        let all_empty = build_unread_list_snapshot(&UnreadListSnapshotInput {
+            instance_id: "list-4",
+            messages: &[],
+            accounts: &accounts,
+            unread_only: false,
+            limit: 8,
+            title_accessory: "0 unread".to_string(),
+            thread_count_pattern: "{count} in conversation",
+        });
+        assert_eq!(
+            all_empty.empty_state.as_ref().unwrap().title,
+            "i18n:widget_empty_all_title"
+        );
+    }
+
+    #[test]
+    fn unread_summary_snapshot_builds_metrics_and_empty_state() {
+        let zero = UnreadSummary {
+            unread: 0,
+            accounts: vec![UnreadAccount {
+                account_id: "a".to_string(),
+                name: "Work".to_string(),
+                unread: 0,
+                folders: vec![],
+            }],
+        };
+        let empty = build_unread_summary_snapshot(&UnreadSummarySnapshotInput {
+            instance_id: "stats-1",
+            summary: &zero,
+            fetched_at_ms: Some(123),
+        });
+        assert!(empty.stats.as_ref().unwrap().is_empty());
+        assert_eq!(
+            empty.empty_state.as_ref().unwrap().title,
+            "i18n:widget_empty_unread_title"
+        );
+        assert_eq!(empty.updated_at_ms, Some(123));
+        assert_widget_refs_resolve(&empty);
+
+        let summary = UnreadSummary {
+            unread: 12,
+            accounts: vec![
+                UnreadAccount {
+                    account_id: "a".to_string(),
+                    name: "Work".to_string(),
+                    unread: 3,
+                    folders: vec![],
+                },
+                UnreadAccount {
+                    account_id: "b".to_string(),
+                    name: "Personal".to_string(),
+                    unread: 9,
+                    folders: vec![],
+                },
+            ],
+        };
+        let snapshot = build_unread_summary_snapshot(&UnreadSummarySnapshotInput {
+            instance_id: "stats-2",
+            summary: &summary,
+            fetched_at_ms: Some(456),
+        });
+        assert!(snapshot.empty_state.is_none());
+        let stats = snapshot.stats.as_ref().unwrap();
+        assert_eq!(stats.len(), 3);
+        assert_eq!(stats[0].id.as_deref(), Some("total"));
+        assert_eq!(stats[0].label.as_deref(), Some("i18n:widget_unread_total"));
+        assert_eq!(stats[0].value.as_deref(), Some("12"));
+        assert_eq!(stats[1].label.as_deref(), Some("Personal"));
+        assert_eq!(stats[1].value.as_deref(), Some("9"));
+        assert_eq!(stats[2].label.as_deref(), Some("Work"));
+        assert_widget_refs_resolve(&snapshot);
+    }
+
+    #[test]
+    fn widget_guidance_and_error_snapshots() {
+        let blocked = widget_guidance_snapshot("i1", "Network access needed", Some("host"), true);
+        assert_eq!(
+            blocked.card_action_ids.as_ref().unwrap(),
+            &vec![ACTION_APPROVE_NETWORK.to_string()]
+        );
+        assert_eq!(
+            blocked.actions.as_ref().unwrap()[0].title,
+            "i18n:action_approve_network"
+        );
+        assert!(blocked.empty_state.is_some());
+        assert_widget_refs_resolve(&blocked);
+
+        let guidance = widget_guidance_snapshot("i1", "Gofer isn't set up", None, false);
+        assert!(guidance.actions.as_ref().unwrap().is_empty());
+        assert!(guidance.card_action_ids.as_ref().unwrap().is_empty());
+        assert_widget_refs_resolve(&guidance);
+
+        let error = widget_error_snapshot("i1", "offline");
+        assert_eq!(error.error.as_deref(), Some("offline"));
+        assert!(error.empty_state.is_none());
     }
 }

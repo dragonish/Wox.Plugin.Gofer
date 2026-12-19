@@ -11,22 +11,27 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use pure::{
-    build_reader_document, email_addresses, format_address_list, format_date,
-    json_rpc_notification, json_rpc_request, message_url, normalize_address, open_message_query,
-    parse_bool_setting, parse_interval_seconds, parse_poll_limit, parse_query_limit,
-    parse_tool_result, plan_poll, prepare_body, resolve_query_intent, resolve_trigger_keyword,
+    build_reader_document, build_unread_list_snapshot, build_unread_summary_snapshot,
+    email_addresses, format_address_list, format_date, json_rpc_notification, json_rpc_request,
+    message_url, normalize_address, open_message_query, parse_bool_setting, parse_interval_seconds,
+    parse_poll_limit, parse_query_limit, parse_tool_result, parse_widget_action_id,
+    parse_widget_list_settings, plan_poll, prepare_body, resolve_query_intent,
+    resolve_trigger_keyword, unread_query, widget_error_snapshot, widget_guidance_snapshot,
     AccountList, ArgumentError, FullMessage, GoferAddress, McpError, MessagePage, MessageSummary,
-    QueryIntent, ReaderLabels, ReaderMessage, UnreadSummary,
+    QueryIntent, ReaderLabels, ReaderMessage, UnreadListSnapshotInput, UnreadSummary,
+    UnreadSummarySnapshotInput, WidgetActionId, WidgetListSettings, WIDGET_UNREAD_MAIL,
+    WIDGET_UNREAD_SUMMARY,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use wox_plugin::{
     export_wox_plugin, AttentionAction, ClearAlarmOption, Context, CopyParams, CreateAlarmOption,
-    DbExecOption, DbQueryOption, DbScope, DbStatement, HttpFetchOption, InitParams,
-    ListNetworkPermissionsOption, LogLevel, NetworkPermissionRequestOption, OpenUrlOption,
-    PluginAlarm, PluginResult, PushAttentionRequest, Query, QueryResponse, QueryResult,
-    QueryResultTail, RefreshQueryParam, SetSettingOption, ShowToastMsgOption, ToastMsgAction,
-    WoxApi, WoxImage, WoxPlugin, WoxPreview,
+    DbExecOption, DbQueryOption, DbScope, DbStatement, GetWidgetSnapshotsOption,
+    GetWidgetSnapshotsResult, HttpFetchOption, InitParams, ListNetworkPermissionsOption, LogLevel,
+    NetworkPermissionRequestOption, OpenUrlOption, PlainQuery, PluginAlarm, PluginResult,
+    PushAttentionRequest, Query, QueryResponse, QueryResult, QueryResultTail, RefreshQueryParam,
+    RunWidgetActionOption, RunWidgetActionResult, SetSettingOption, ShowToastMsgOption,
+    ToastMsgAction, WidgetReason, WidgetSnapshot, WoxApi, WoxImage, WoxPlugin, WoxPreview,
 };
 
 const ALARM_NAME: &str = "gofer-poll";
@@ -857,6 +862,98 @@ fn handle_reader_window_event(
     }
 }
 
+fn open_reader_window(ctx: &Context, api: &WoxApi, config: &Config, message_id: &str) -> bool {
+    let mut client = McpClient::new(ctx, api, config);
+    let outcome = client.connect().and_then(|_| {
+        client.call_tool::<FullMessage>(
+            "read_message",
+            json!({
+                "message_id": message_id,
+                "max_chars": READER_MAX_CHARS,
+                "format": "html"
+            }),
+        )
+    });
+    let full = match outcome {
+        Ok(full) => full,
+        Err(error) => {
+            api.show_toast_msg(
+                ctx,
+                ShowToastMsgOption::new(describe_error(ctx, api, &error)).title(tr(
+                    ctx,
+                    api,
+                    "toast_read_failed",
+                )),
+            );
+            return false;
+        }
+    };
+    let accounts = account_labels(&mut client);
+    let labels = reader_labels(ctx, api);
+    let message = reader_message_from_full(ctx, api, &full, &accounts);
+    let title = message.subject.clone();
+    let document = build_reader_document(&message, &labels);
+    let state = Arc::new(Mutex::new(ReaderWindowState {
+        config: config.clone(),
+        message,
+        sequence: 0,
+    }));
+    let state_for_event = Arc::clone(&state);
+    let window = wox_plugin::WindowOptions {
+        title,
+        width: Some(900.0),
+        height: Some(720.0),
+        min_width: Some(480.0),
+        min_height: Some(360.0),
+        presentation: Some(wox_plugin::WindowPresentation::Window),
+        focusable: Some(true),
+        resizable: Some(true),
+        movable: Some(true),
+        closable: Some(true),
+        ..Default::default()
+    };
+    let created = api.create_window(
+        ctx,
+        wox_plugin::CreateWindowOption {
+            content: wox_plugin::WindowContent::wox_view(document),
+            window,
+        },
+        move |event_ctx, event_api, event| {
+            handle_reader_window_event(event_ctx, event_api, &state_for_event, event);
+        },
+    );
+    if !created.success {
+        api.log(
+            ctx,
+            LogLevel::Error,
+            format!("gofer: create reader window failed: {}", created.err_msg),
+        );
+        api.show_toast_msg(
+            ctx,
+            ShowToastMsgOption::new(created.err_msg).title(tr(ctx, api, "toast_window_failed")),
+        );
+        return false;
+    }
+    let shown = api.window_show(
+        ctx,
+        &created.window_id,
+        wox_plugin::WindowShowOption { activate: true },
+    );
+    if !shown.success {
+        api.log(
+            ctx,
+            LogLevel::Error,
+            format!("gofer: show reader window failed: {}", shown.err_msg),
+        );
+        api.show_toast_msg(
+            ctx,
+            ShowToastMsgOption::new(shown.err_msg).title(tr(ctx, api, "toast_window_failed")),
+        );
+        return false;
+    }
+    true
+}
+
 fn open_reader_action(
     ctx: &Context,
     api: &WoxApi,
@@ -867,96 +964,51 @@ fn open_reader_action(
     let config = config.clone();
     let message_id = message_id.to_string();
     api.action(ctx, name, move |ctx, api, _| {
-        let mut client = McpClient::new(ctx, api, &config);
-        let outcome = client.connect().and_then(|_| {
-            client.call_tool::<FullMessage>(
-                "read_message",
-                json!({
-                    "message_id": message_id.clone(),
-                    "max_chars": READER_MAX_CHARS,
-                    "format": "html"
-                }),
-            )
-        });
-        let full = match outcome {
-            Ok(full) => full,
-            Err(error) => {
-                api.show_toast_msg(
-                    ctx,
-                    ShowToastMsgOption::new(describe_error(ctx, api, &error)).title(tr(
-                        ctx,
-                        api,
-                        "toast_read_failed",
-                    )),
-                );
-                return;
-            }
-        };
-        let accounts = account_labels(&mut client);
-        let labels = reader_labels(ctx, api);
-        let message = reader_message_from_full(ctx, api, &full, &accounts);
-        let title = message.subject.clone();
-        let document = build_reader_document(&message, &labels);
-        let state = Arc::new(Mutex::new(ReaderWindowState {
-            config: config.clone(),
-            message,
-            sequence: 0,
-        }));
-        let state_for_event = Arc::clone(&state);
-        let window = wox_plugin::WindowOptions {
-            title,
-            width: Some(900.0),
-            height: Some(720.0),
-            min_width: Some(480.0),
-            min_height: Some(360.0),
-            presentation: Some(wox_plugin::WindowPresentation::Window),
-            focusable: Some(true),
-            resizable: Some(true),
-            movable: Some(true),
-            closable: Some(true),
-            ..Default::default()
-        };
-        let created = api.create_window(
-            ctx,
-            wox_plugin::CreateWindowOption {
-                content: wox_plugin::WindowContent::wox_view(document),
-                window,
-            },
-            move |event_ctx, event_api, event| {
-                handle_reader_window_event(event_ctx, event_api, &state_for_event, event);
-            },
-        );
-        if !created.success {
-            api.log(
-                ctx,
-                LogLevel::Error,
-                format!("gofer: create reader window failed: {}", created.err_msg),
-            );
-            api.show_toast_msg(
-                ctx,
-                ShowToastMsgOption::new(created.err_msg).title(tr(ctx, api, "toast_window_failed")),
-            );
-            return;
-        }
-        let shown = api.window_show(
-            ctx,
-            &created.window_id,
-            wox_plugin::WindowShowOption { activate: true },
-        );
-        if !shown.success {
-            api.log(
-                ctx,
-                LogLevel::Error,
-                format!("gofer: show reader window failed: {}", shown.err_msg),
-            );
-            api.show_toast_msg(
-                ctx,
-                ShowToastMsgOption::new(shown.err_msg).title(tr(ctx, api, "toast_window_failed")),
-            );
-        }
+        open_reader_window(ctx, api, &config, &message_id);
     })
     .with_prevent_hide(true)
     .with_icon(action_icon(ACTION_ICON_VIEW_IN_WINDOW))
+}
+
+fn mark_message_read(
+    ctx: &Context,
+    api: &WoxApi,
+    config: &Config,
+    message_id: &str,
+    target_read: bool,
+    thread: bool,
+) -> bool {
+    let mut client = McpClient::new(ctx, api, config);
+    let outcome = client.connect().and_then(|_| {
+        let mut arguments = json!({"message_ids": [message_id], "read": target_read});
+        if thread {
+            arguments["thread"] = json!(true);
+        }
+        client.call_tool::<Value>("mark_messages", arguments)
+    });
+    match outcome {
+        Ok(_) => {
+            let toast_key = match (thread, target_read) {
+                (true, true) => "toast_thread_marked_read",
+                (true, false) => "toast_thread_marked_unread",
+                (false, true) => "toast_marked_read",
+                (false, false) => "toast_marked_unread",
+            };
+            api.show_toast_msg(ctx, ShowToastMsgOption::new(tr(ctx, api, toast_key)));
+            true
+        }
+        Err(error) => {
+            api.show_toast_msg(
+                ctx,
+                ShowToastMsgOption::new(describe_error(ctx, api, &error)).title(tr(
+                    ctx,
+                    api,
+                    "toast_mark_failed",
+                )),
+            );
+            false
+        }
+    }
 }
 
 fn mark_read_action(
@@ -980,35 +1032,8 @@ fn mark_read_action(
     let config = config.clone();
     let message_id = message.id.clone();
     api.action(ctx, name, move |ctx, api, _| {
-        let mut client = McpClient::new(ctx, api, &config);
-        let outcome = client.connect().and_then(|_| {
-            let mut arguments = json!({"message_ids": [message_id.clone()], "read": target_read});
-            if thread {
-                arguments["thread"] = json!(true);
-            }
-            client.call_tool::<Value>("mark_messages", arguments)
-        });
-        match outcome {
-            Ok(_) => {
-                let toast_key = match (thread, target_read) {
-                    (true, true) => "toast_thread_marked_read",
-                    (true, false) => "toast_thread_marked_unread",
-                    (false, true) => "toast_marked_read",
-                    (false, false) => "toast_marked_unread",
-                };
-                api.show_toast_msg(ctx, ShowToastMsgOption::new(tr(ctx, api, toast_key)));
-                api.refresh_query(ctx, RefreshQueryParam::default());
-            }
-            Err(error) => {
-                api.show_toast_msg(
-                    ctx,
-                    ShowToastMsgOption::new(describe_error(ctx, api, &error)).title(tr(
-                        ctx,
-                        api,
-                        "toast_mark_failed",
-                    )),
-                );
-            }
+        if mark_message_read(ctx, api, &config, &message_id, target_read, thread) {
+            api.refresh_query(ctx, RefreshQueryParam::default());
         }
     })
     .with_prevent_hide(true)
@@ -1620,11 +1645,348 @@ fn poll(ctx: &Context, api: &WoxApi) {
     record_seen(ctx, api, &current_ids);
 }
 
+// ---- homepage widgets ----
+
+fn now_unix_ms() -> Option<i64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_millis() as i64)
+        .filter(|value| *value > 0)
+}
+
+fn widget_cache_key(request: &wox_plugin::WidgetRequest) -> String {
+    let mut entries: Vec<(&String, &String)> = request.settings.iter().collect();
+    entries.sort();
+    let settings = entries
+        .into_iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    format!("{}|{}|{settings}", request.widget_id, request.instance_id)
+}
+
+fn widget_snapshot_for_error(
+    ctx: &Context,
+    api: &WoxApi,
+    instance_id: &str,
+    error: &McpError,
+) -> WidgetSnapshot {
+    match error {
+        McpError::PermissionBlocked { .. } => {
+            let title = tr(ctx, api, "widget_permission_title");
+            let detail = describe_error(ctx, api, error);
+            widget_guidance_snapshot(instance_id, &title, Some(&detail), true)
+        }
+        McpError::NotConfigured => {
+            let title = tr(ctx, api, "widget_not_configured_title");
+            let detail = describe_error(ctx, api, error);
+            widget_guidance_snapshot(instance_id, &title, Some(&detail), false)
+        }
+        McpError::Auth(_) => {
+            let title = tr(ctx, api, "error_title");
+            let detail = describe_error(ctx, api, error);
+            widget_guidance_snapshot(instance_id, &title, Some(&detail), false)
+        }
+        McpError::Tool(_) if error.is_missing_scope() => {
+            let title = tr(ctx, api, "error_title");
+            let detail = describe_error(ctx, api, error);
+            widget_guidance_snapshot(instance_id, &title, Some(&detail), false)
+        }
+        _ => {
+            let detail = describe_error(ctx, api, error);
+            widget_error_snapshot(instance_id, &detail)
+        }
+    }
+}
+
+fn widget_snapshot_for_config_error(
+    ctx: &Context,
+    api: &WoxApi,
+    instance_id: &str,
+    error: &McpError,
+) -> WidgetSnapshot {
+    let title_key = if matches!(error, McpError::NotConfigured) {
+        "widget_not_configured_title"
+    } else {
+        "error_title"
+    };
+    let title = tr(ctx, api, title_key);
+    let detail = describe_error(ctx, api, error);
+    widget_guidance_snapshot(instance_id, &title, Some(&detail), false)
+}
+
+fn handle_get_widget_snapshots(
+    cache: &mut HashMap<String, WidgetSnapshot>,
+    ctx: &Context,
+    api: &WoxApi,
+    option: GetWidgetSnapshotsOption,
+) -> GetWidgetSnapshotsResult {
+    if option.instances.is_empty() {
+        return GetWidgetSnapshotsResult::default();
+    }
+
+    let reason = option.refresh_reason();
+
+    // The cards are width-independent. On resize, serve the last successful
+    // snapshot from this process when available instead of hitting the network.
+    if reason == Some(WidgetReason::Resize)
+        && option
+            .instances
+            .iter()
+            .all(|request| cache.contains_key(&widget_cache_key(request)))
+    {
+        let snapshots = option
+            .instances
+            .iter()
+            .filter_map(|request| cache.get(&widget_cache_key(request)).cloned())
+            .collect();
+        return GetWidgetSnapshotsResult { snapshots };
+    }
+
+    let config = match load_config(ctx, api) {
+        Ok(config) => config,
+        Err(error) => {
+            let snapshots = option
+                .instances
+                .iter()
+                .map(|request| {
+                    widget_snapshot_for_config_error(ctx, api, &request.instance_id, &error)
+                })
+                .collect();
+            return GetWidgetSnapshotsResult { snapshots };
+        }
+    };
+
+    // Only ask for network permission from visible refreshes; background
+    // refreshes must stay silent.
+    if reason != Some(WidgetReason::Background) && reason != Some(WidgetReason::Resize) {
+        ensure_network_permission(ctx, api, &config);
+    }
+
+    let mut client = McpClient::new(ctx, api, &config);
+    let summary = match client
+        .connect()
+        .and_then(|_| client.call_tool::<UnreadSummary>("get_unread_summary", json!({})))
+    {
+        Ok(summary) => summary,
+        Err(error) => {
+            let snapshots = option
+                .instances
+                .iter()
+                .map(|request| widget_snapshot_for_error(ctx, api, &request.instance_id, &error))
+                .collect();
+            return GetWidgetSnapshotsResult { snapshots };
+        }
+    };
+
+    let mut list_settings: HashMap<String, WidgetListSettings> = HashMap::new();
+    let mut unread_only_limit = 0usize;
+    let mut all_limit = 0usize;
+    for request in &option.instances {
+        if request.widget_id == WIDGET_UNREAD_MAIL {
+            let settings = parse_widget_list_settings(&request.settings);
+            if settings.unread_only {
+                unread_only_limit = unread_only_limit.max(settings.limit);
+            } else {
+                all_limit = all_limit.max(settings.limit);
+            }
+            list_settings.insert(request.instance_id.clone(), settings);
+        }
+    }
+
+    let mut unread_page: Option<Result<MessagePage, McpError>> = None;
+    if unread_only_limit > 0 {
+        unread_page = Some(
+            list_or_search_messages(
+                &mut client,
+                json!({"folder_id": "all", "unread_only": true, "limit": unread_only_limit}),
+                json!({"unread_only": true, "limit": unread_only_limit}),
+            )
+            .map(|(page, _)| page),
+        );
+    }
+    let mut all_page: Option<Result<MessagePage, McpError>> = None;
+    if all_limit > 0 {
+        all_page = Some(
+            list_or_search_messages(
+                &mut client,
+                json!({"folder_id": "all", "limit": all_limit}),
+                json!({"limit": all_limit}),
+            )
+            .map(|(page, _)| page),
+        );
+    }
+
+    let any_list_ok =
+        matches!(unread_page.as_ref(), Some(Ok(_))) || matches!(all_page.as_ref(), Some(Ok(_)));
+    let labels: HashMap<String, String> = if any_list_ok {
+        account_labels(&mut client)
+    } else {
+        HashMap::new()
+    };
+
+    let fetched_at_ms = now_unix_ms();
+    let title_accessory = trf(
+        ctx,
+        api,
+        "widget_unread_count",
+        &[("{count}", summary.unread.max(0).to_string())],
+    );
+    let thread_count_pattern = tr(ctx, api, "tail_thread_count");
+
+    let mut snapshots = Vec::with_capacity(option.instances.len());
+    for request in &option.instances {
+        let snapshot = match request.widget_id.as_str() {
+            WIDGET_UNREAD_MAIL => {
+                let settings = list_settings
+                    .get(&request.instance_id)
+                    .copied()
+                    .unwrap_or_default();
+                let page_result = if settings.unread_only {
+                    unread_page.as_ref()
+                } else {
+                    all_page.as_ref()
+                };
+                match page_result {
+                    Some(Ok(page)) => build_unread_list_snapshot(&UnreadListSnapshotInput {
+                        instance_id: &request.instance_id,
+                        messages: &page.messages,
+                        accounts: &labels,
+                        unread_only: settings.unread_only,
+                        limit: settings.limit,
+                        title_accessory: title_accessory.clone(),
+                        thread_count_pattern: &thread_count_pattern,
+                    }),
+                    Some(Err(error)) => {
+                        widget_snapshot_for_error(ctx, api, &request.instance_id, error)
+                    }
+                    None => {
+                        widget_error_snapshot(&request.instance_id, &tr(ctx, api, "error_title"))
+                    }
+                }
+            }
+            WIDGET_UNREAD_SUMMARY => build_unread_summary_snapshot(&UnreadSummarySnapshotInput {
+                instance_id: &request.instance_id,
+                summary: &summary,
+                fetched_at_ms,
+            }),
+            _ => widget_error_snapshot(
+                &request.instance_id,
+                &format!("unknown widget: {}", request.widget_id),
+            ),
+        };
+        if snapshot.error.is_none() {
+            cache.insert(widget_cache_key(request), snapshot.clone());
+        }
+        snapshots.push(snapshot);
+    }
+
+    GetWidgetSnapshotsResult { snapshots }
+}
+
+fn handle_run_widget_action(
+    ctx: &Context,
+    api: &WoxApi,
+    option: RunWidgetActionOption,
+) -> RunWidgetActionResult {
+    let Some(action) = parse_widget_action_id(&option.action_id) else {
+        return RunWidgetActionResult { success: false };
+    };
+    let success = match action {
+        WidgetActionId::OpenUnreadQuery => {
+            let trigger_keyword =
+                resolve_trigger_keyword(meta_get(ctx, api, KEY_TRIGGER_KEYWORD).as_deref());
+            api.change_query(ctx, PlainQuery::input(unread_query(&trigger_keyword)));
+            true
+        }
+        WidgetActionId::ApproveNetwork => match load_config(ctx, api) {
+            Ok(config) => {
+                ensure_network_permission(ctx, api, &config);
+                true
+            }
+            Err(_) => false,
+        },
+        WidgetActionId::OpenGofer => match load_config(ctx, api) {
+            Ok(config) => {
+                let result = api.open_url(ctx, OpenUrlOption::new(config.address.base_url.clone()));
+                if !result.success {
+                    api.show_toast_msg(
+                        ctx,
+                        ShowToastMsgOption::new(result.err_msg).title(tr(
+                            ctx,
+                            api,
+                            "toast_open_failed",
+                        )),
+                    );
+                }
+                result.success
+            }
+            Err(_) => false,
+        },
+        WidgetActionId::OpenMessage {
+            folder_id,
+            message_id,
+        } => match load_config(ctx, api) {
+            Ok(config) => {
+                let url = message_url(&config.address, &folder_id, &message_id);
+                let result = api.open_url(ctx, OpenUrlOption::new(url));
+                if !result.success {
+                    api.show_toast_msg(
+                        ctx,
+                        ShowToastMsgOption::new(result.err_msg).title(tr(
+                            ctx,
+                            api,
+                            "toast_open_failed",
+                        )),
+                    );
+                }
+                result.success
+            }
+            Err(_) => false,
+        },
+        WidgetActionId::OpenReader { message_id } => match load_config(ctx, api) {
+            Ok(config) => open_reader_window(ctx, api, &config, &message_id),
+            Err(error) => {
+                api.show_toast_msg(
+                    ctx,
+                    ShowToastMsgOption::new(describe_error(ctx, api, &error)).title(tr(
+                        ctx,
+                        api,
+                        "toast_read_failed",
+                    )),
+                );
+                false
+            }
+        },
+        WidgetActionId::MarkMessage {
+            message_id,
+            read,
+            thread,
+        } => match load_config(ctx, api) {
+            Ok(config) => mark_message_read(ctx, api, &config, &message_id, read, thread),
+            Err(error) => {
+                api.show_toast_msg(
+                    ctx,
+                    ShowToastMsgOption::new(describe_error(ctx, api, &error)).title(tr(
+                        ctx,
+                        api,
+                        "toast_mark_failed",
+                    )),
+                );
+                false
+            }
+        },
+    };
+    RunWidgetActionResult { success }
+}
+
 // ---- plugin ----
 
 #[derive(Default)]
 struct GoferPlugin {
     trigger_keyword: Option<String>,
+    widget_cache: HashMap<String, WidgetSnapshot>,
 }
 
 impl GoferPlugin {
@@ -1696,6 +2058,29 @@ impl WoxPlugin for GoferPlugin {
             poll(ctx, api);
         }
         Ok(())
+    }
+
+    fn get_widget_snapshots(
+        &mut self,
+        ctx: &Context,
+        api: &WoxApi,
+        option: GetWidgetSnapshotsOption,
+    ) -> PluginResult<GetWidgetSnapshotsResult> {
+        Ok(handle_get_widget_snapshots(
+            &mut self.widget_cache,
+            ctx,
+            api,
+            option,
+        ))
+    }
+
+    fn run_widget_action(
+        &mut self,
+        ctx: &Context,
+        api: &WoxApi,
+        option: RunWidgetActionOption,
+    ) -> PluginResult<RunWidgetActionResult> {
+        Ok(handle_run_widget_action(ctx, api, option))
     }
 }
 

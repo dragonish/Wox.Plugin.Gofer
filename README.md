@@ -22,11 +22,12 @@ New mail in attention items:
 - Poll Gofer in the background for new unread mail
 - Push each new unread message to Wox attention items, with an optional Toast notification
 - Report polling failures and recovery through attention items
+- Homepage widgets on Wox 2.5.3 or later: an unread mail list card and an unread overview card
 - English and Simplified Chinese UI
 
 ## Requirements
 
-- Wox 2.5.2 or later
+- Wox 2.5.3 or later
 - A reachable Gofer server
 - A Gofer personal MCP token with the `mail.read` scope; the optional `mail.organize` scope is required for marking messages as read. The plugin only uses these mail scopes and does not need the calendar or contacts scopes.
 - On a managed-mode Gofer server, an administrator must allow AI access for your account or group in the admin console under **Policies > Advanced > AI access**. Until then Gofer refuses tokens, including tokens created earlier.
@@ -81,6 +82,15 @@ Select a message result to see its preview, then use:
 - **Copy recipient email**
 
 Messages in a multi-message conversation show an **N in conversation** marker. The reader window also supports opening in Gofer, copying subject/sender/recipient, toggling read state, marking the whole conversation read or unread, and refreshing the message. Message bodies longer than 20,000 characters are truncated with a notice to read the full message in Gofer. Opening a full conversation in Gofer requires Gofer's **Group conversations** setting to be enabled.
+
+### Homepage widgets
+
+On Wox 2.5.3 or later, Gofer provides two widgets for the Wox homepage. Enable **Enable widgets** under **Settings > General > Start page** and add them from **Manage widgets** (or search `widgets`):
+
+- **Unread mail**: a list of unread messages with subject, sender, conversation size, attachment/starred markers, time, and account. Select a message to open it in Gofer, view it in the Wox reader window, or mark it (or its conversation) as read or unread. The card actions open Gofer or jump to the `mail unread` query. Per-card settings let you show recent mail including read messages and choose how many messages (1–12, default 8) the card shows.
+- **Unread overview**: total unread mail and per-account unread counts from Gofer's unread summary. Select the card to jump to `mail unread` or open Gofer.
+
+Both widgets refresh when the homepage opens and every 60 seconds when background refresh is enabled for the card. When Gofer cannot be reached, the last successful card content stays visible and the error detail is available from Wox's widget error view. If network access to your Gofer host has not been approved yet, the card offers an **Approve network access** action.
 
 ## Attention items and notifications
 

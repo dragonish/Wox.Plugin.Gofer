@@ -7,7 +7,7 @@
     "Description": "i18n:plugin_desc",
     "Author": "dragonish",
     "Version": "1.1.0",
-    "MinWoxVersion": "2.5.2",
+    "MinWoxVersion": "2.5.3",
     "Runtime": "WASM",
     "Website": "https://github.com/dragonish/Wox.Plugin.Gofer",
     "Entry": "plugin.wasm",
@@ -29,6 +29,54 @@
     "Features": [
         {
             "Name": "ignoreAutoScore"
+        }
+    ],
+    "Widgets": [
+        {
+            "Id": "unread-mail",
+            "Name": "i18n:widget_unread_name",
+            "Description": "i18n:widget_unread_desc",
+            "Template": "list",
+            "Title": "i18n:widget_unread_name",
+            "TitleIcon": "relative:images/app.svg",
+            "RefreshIntervalSeconds": 60,
+            "SettingDefinitions": [
+                {
+                    "Type": "checkbox",
+                    "Value": {
+                        "Key": "unread_only",
+                        "Label": "i18n:widget_setting_unread_only",
+                        "DefaultValue": "true",
+                        "Tooltip": "i18n:widget_setting_unread_only_tooltip"
+                    }
+                },
+                {
+                    "Type": "textbox",
+                    "Value": {
+                        "Key": "limit",
+                        "Label": "i18n:widget_setting_limit",
+                        "DefaultValue": "8",
+                        "Tooltip": "i18n:widget_setting_limit_tooltip"
+                    }
+                }
+            ]
+        },
+        {
+            "Id": "unread-summary",
+            "Name": "i18n:widget_summary_name",
+            "Description": "i18n:widget_summary_desc",
+            "Template": "stats",
+            "RefreshIntervalSeconds": 60,
+            "PreviewMetrics": [
+                {
+                    "Label": "i18n:widget_unread_total",
+                    "Value": "12"
+                },
+                {
+                    "Label": "Work",
+                    "Value": "8"
+                }
+            ]
         }
     ],
     "Commands": [
@@ -255,7 +303,24 @@
             "toast_new_messages": "{count} new messages",
             "attention_poll_failed_title": "Gofer mail check is failing",
             "attention_poll_recovered_title": "Gofer mail check recovered",
-            "attention_poll_recovered_desc": "Polling Gofer for new mail works again."
+            "attention_poll_recovered_desc": "Polling Gofer for new mail works again.",
+            "widget_unread_name": "Unread mail",
+            "widget_unread_desc": "Latest unread messages from your Gofer server",
+            "widget_summary_name": "Unread overview",
+            "widget_summary_desc": "Unread counts across your Gofer accounts",
+            "widget_setting_unread_only": "Unread mail only",
+            "widget_setting_unread_only_tooltip": "When off, shows recent mail including read messages.",
+            "widget_setting_limit": "Messages shown",
+            "widget_setting_limit_tooltip": "Maximum number of messages in this card. Default 8, range 1-12.",
+            "action_show_all_unread": "Show all unread",
+            "widget_unread_total": "All unread",
+            "widget_unread_count": "{count} unread",
+            "widget_empty_unread_title": "Inbox zero",
+            "widget_empty_unread_subtitle": "You're all caught up.",
+            "widget_empty_all_title": "No messages",
+            "widget_empty_all_subtitle": "This mailbox has no mail to show.",
+            "widget_permission_title": "Network access needed",
+            "widget_not_configured_title": "Gofer isn't set up"
         },
         "zh_CN": {
             "plugin_desc": "查看 Gofer 未读邮件、搜索邮件，新邮件推送到关注事项。",
@@ -334,7 +399,24 @@
             "toast_new_messages": "收到 {count} 封新邮件",
             "attention_poll_failed_title": "Gofer 新邮件检查持续失败",
             "attention_poll_recovered_title": "Gofer 新邮件检查已恢复",
-            "attention_poll_recovered_desc": "轮询 Gofer 新邮件已经恢复正常。"
+            "attention_poll_recovered_desc": "轮询 Gofer 新邮件已经恢复正常。",
+            "widget_unread_name": "未读邮件",
+            "widget_unread_desc": "来自 Gofer 服务器的最近未读邮件",
+            "widget_summary_name": "未读概览",
+            "widget_summary_desc": "按账号统计 Gofer 未读邮件数量",
+            "widget_setting_unread_only": "仅显示未读邮件",
+            "widget_setting_unread_only_tooltip": "关闭后显示最近邮件（包括已读邮件）。",
+            "widget_setting_limit": "显示邮件数量",
+            "widget_setting_limit_tooltip": "此卡片最多显示多少封邮件。默认 8，范围 1-12。",
+            "action_show_all_unread": "查看全部未读",
+            "widget_unread_total": "全部未读",
+            "widget_unread_count": "{count} 封未读",
+            "widget_empty_unread_title": "没有未读邮件",
+            "widget_empty_unread_subtitle": "所有邮件都已处理完。",
+            "widget_empty_all_title": "没有邮件",
+            "widget_empty_all_subtitle": "这里暂时没有可显示的邮件。",
+            "widget_permission_title": "需要批准网络访问",
+            "widget_not_configured_title": "尚未配置 Gofer"
         }
     }
 }
