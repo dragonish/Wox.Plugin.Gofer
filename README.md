@@ -22,7 +22,7 @@ New mail in attention items:
 - Poll Gofer in the background for new unread mail
 - Push each new unread message to Wox attention items, with an optional Toast notification
 - Report polling failures and recovery through attention items
-- Homepage widgets on Wox 2.5.3 or later: an unread mail list card and an unread overview card
+- Homepage widgets on Wox 2.5.3 or later: an unread mail list card, an unread overview card, and a mail count card showing unread and total counts together
 - English and Simplified Chinese UI
 
 ## Requirements
@@ -85,12 +85,13 @@ Messages in a multi-message conversation show an **N in conversation** marker. T
 
 ### Homepage widgets
 
-On Wox 2.5.3 or later, Gofer provides two widgets for the Wox homepage. Enable **Enable widgets** under **Settings > General > Start page** and add them from **Manage widgets** (or search `widgets`):
+On Wox 2.5.3 or later, Gofer provides three widgets for the Wox homepage. Enable **Enable widgets** under **Settings > General > Start page** and add them from **Manage widgets** (or search `widgets`):
 
 - **Unread mail**: a list of unread messages with subject, sender, conversation size, attachment/starred markers, time, and account. Select a message to open it in Gofer, view it in the Wox reader window, or mark it (or its conversation) as read or unread. The card actions open Gofer or jump to the `mail unread` query. Per-card settings let you show recent mail including read messages and choose how many messages (1–12, default 3) the card shows.
 - **Unread overview**: total unread mail and per-account unread counts from Gofer's unread summary. Select the card to jump to `mail unread` or open Gofer.
+- **Mail count**: shows **Unread** (from Gofer's unread summary) and **All mail** (from the all-mail list total) together with no account breakdown. When Gofer groups conversations, the all-mail count is the number of conversations. Zero is shown as `0` rather than an empty state. The card actions jump to `mail unread`, jump to `mail all`, or open Gofer.
 
-Both widgets refresh when the homepage opens and every 60 seconds when background refresh is enabled for the card. When Gofer cannot be reached, the last successful card content stays visible and the error detail is available from Wox's widget error view. If network access to your Gofer host has not been approved yet, the card offers an **Approve network access** action.
+All three widgets refresh when the homepage opens and every 60 seconds when background refresh is enabled for the card. When Gofer cannot be reached, the last successful card content stays visible and the error detail is available from Wox's widget error view. If network access to your Gofer host has not been approved yet, the card offers an **Approve network access** action.
 
 ## Attention items and notifications
 

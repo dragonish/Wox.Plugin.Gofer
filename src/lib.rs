@@ -11,15 +11,16 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use pure::{
-    build_reader_document, build_unread_list_snapshot, build_unread_summary_snapshot,
-    email_addresses, format_address_list, format_date, json_rpc_notification, json_rpc_request,
-    message_url, normalize_address, open_message_query, parse_bool_setting, parse_interval_seconds,
-    parse_poll_limit, parse_query_limit, parse_tool_result, parse_widget_action_id,
-    parse_widget_list_settings, plan_poll, prepare_body, resolve_query_intent,
-    resolve_trigger_keyword, unread_query, widget_error_snapshot, widget_guidance_snapshot,
-    AccountList, ArgumentError, FullMessage, GoferAddress, McpError, MessagePage, MessageSummary,
-    QueryIntent, ReaderLabels, ReaderMessage, UnreadListSnapshotInput, UnreadSummary,
-    UnreadSummarySnapshotInput, WidgetActionId, WidgetListSettings, WIDGET_UNREAD_MAIL,
+    all_query, build_mail_count_snapshot, build_reader_document, build_unread_list_snapshot,
+    build_unread_summary_snapshot, email_addresses, format_address_list, format_date,
+    json_rpc_notification, json_rpc_request, message_url, normalize_address, open_message_query,
+    parse_bool_setting, parse_interval_seconds, parse_poll_limit, parse_query_limit,
+    parse_tool_result, parse_widget_action_id, parse_widget_list_settings, plan_poll, prepare_body,
+    resolve_query_intent, resolve_trigger_keyword, unread_query, widget_error_snapshot,
+    widget_guidance_snapshot, AccountList, ArgumentError, FullMessage, GoferAddress,
+    MailCountSnapshotInput, McpError, MessagePage, MessageSummary, QueryIntent, ReaderLabels,
+    ReaderMessage, UnreadListSnapshotInput, UnreadSummary, UnreadSummarySnapshotInput,
+    WidgetActionId, WidgetListSettings, WIDGET_MAIL_COUNT, WIDGET_UNREAD_MAIL,
     WIDGET_UNREAD_SUMMARY,
 };
 use serde::de::DeserializeOwned;
@@ -1792,6 +1793,8 @@ fn handle_get_widget_snapshots(
                 all_limit = all_limit.max(settings.limit);
             }
             list_settings.insert(request.instance_id.clone(), settings);
+        } else if request.widget_id == WIDGET_MAIL_COUNT {
+            all_limit = all_limit.max(1);
         }
     }
 
@@ -1820,7 +1823,7 @@ fn handle_get_widget_snapshots(
 
     let any_list_ok =
         matches!(unread_page.as_ref(), Some(Ok(_))) || matches!(all_page.as_ref(), Some(Ok(_)));
-    let labels: HashMap<String, String> = if any_list_ok {
+    let labels: HashMap<String, String> = if !list_settings.is_empty() && any_list_ok {
         account_labels(&mut client)
     } else {
         HashMap::new()
@@ -1871,6 +1874,18 @@ fn handle_get_widget_snapshots(
                 summary: &summary,
                 fetched_at_ms,
             }),
+            WIDGET_MAIL_COUNT => match all_page.as_ref() {
+                Some(Ok(page)) => build_mail_count_snapshot(&MailCountSnapshotInput {
+                    instance_id: &request.instance_id,
+                    unread: summary.unread,
+                    total: page.total,
+                    fetched_at_ms,
+                }),
+                Some(Err(error)) => {
+                    widget_snapshot_for_error(ctx, api, &request.instance_id, error)
+                }
+                None => widget_error_snapshot(&request.instance_id, &tr(ctx, api, "error_title")),
+            },
             _ => widget_error_snapshot(
                 &request.instance_id,
                 &format!("unknown widget: {}", request.widget_id),
@@ -1898,6 +1913,12 @@ fn handle_run_widget_action(
             let trigger_keyword =
                 resolve_trigger_keyword(meta_get(ctx, api, KEY_TRIGGER_KEYWORD).as_deref());
             api.change_query(ctx, PlainQuery::input(unread_query(&trigger_keyword)));
+            true
+        }
+        WidgetActionId::OpenAllQuery => {
+            let trigger_keyword =
+                resolve_trigger_keyword(meta_get(ctx, api, KEY_TRIGGER_KEYWORD).as_deref());
+            api.change_query(ctx, PlainQuery::input(all_query(&trigger_keyword)));
             true
         }
         WidgetActionId::ApproveNetwork => match load_config(ctx, api) {

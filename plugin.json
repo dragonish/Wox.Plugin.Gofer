@@ -77,6 +77,23 @@
                     "Value": "8"
                 }
             ]
+        },
+        {
+            "Id": "mail-count",
+            "Name": "i18n:widget_count_name",
+            "Description": "i18n:widget_count_desc",
+            "Template": "stats",
+            "RefreshIntervalSeconds": 60,
+            "PreviewMetrics": [
+                {
+                    "Label": "i18n:widget_count_unread",
+                    "Value": "12"
+                },
+                {
+                    "Label": "i18n:widget_count_total",
+                    "Value": "42"
+                }
+            ]
         }
     ],
     "Commands": [
@@ -308,6 +325,11 @@
             "widget_unread_desc": "Latest unread messages from your Gofer server",
             "widget_summary_name": "Unread overview",
             "widget_summary_desc": "Unread counts across your Gofer accounts",
+            "widget_count_name": "Mail count",
+            "widget_count_desc": "Unread and all mail counts at a glance",
+            "widget_count_unread": "Unread",
+            "widget_count_total": "All mail",
+            "action_show_all_mail": "Show all mail",
             "widget_setting_unread_only": "Unread mail only",
             "widget_setting_unread_only_tooltip": "When off, shows recent mail including read messages.",
             "widget_setting_limit": "Messages shown",
@@ -404,6 +426,11 @@
             "widget_unread_desc": "来自 Gofer 服务器的最近未读邮件",
             "widget_summary_name": "未读概览",
             "widget_summary_desc": "按账号统计 Gofer 未读邮件数量",
+            "widget_count_name": "邮件计数",
+            "widget_count_desc": "同时显示未读数和全部邮件数",
+            "widget_count_unread": "未读",
+            "widget_count_total": "全部邮件",
+            "action_show_all_mail": "查看全部邮件",
             "widget_setting_unread_only": "仅显示未读邮件",
             "widget_setting_unread_only_tooltip": "关闭后显示最近邮件（包括已读邮件）。",
             "widget_setting_limit": "显示邮件数量",

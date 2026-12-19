@@ -999,6 +999,8 @@ pub fn build_reader_document(message: &ReaderMessage, labels: &ReaderLabels) -> 
 pub const WIDGET_UNREAD_MAIL: &str = "unread-mail";
 /// Widget declaration id for the unread stats card.
 pub const WIDGET_UNREAD_SUMMARY: &str = "unread-summary";
+/// Widget declaration id for the single-number mail counter card.
+pub const WIDGET_MAIL_COUNT: &str = "mail-count";
 /// Upper bound of items/metrics Wox renders for one snapshot.
 pub const WIDGET_MAX_ITEMS: usize = 12;
 /// Default number of messages shown by the list card.
@@ -1010,10 +1012,12 @@ const WIDGET_SETTING_LIMIT: &str = "limit";
 /// Stable widget action ids understood by `run_widget_action`.
 pub const ACTION_OPEN_GOFER: &str = "open-gofer";
 pub const ACTION_OPEN_UNREAD_QUERY: &str = "open-unread-query";
+pub const ACTION_OPEN_ALL_QUERY: &str = "open-all-query";
 pub const ACTION_APPROVE_NETWORK: &str = "approve-network";
 
 const ACTION_TITLE_OPEN_GOFER: &str = "i18n:action_open_gofer";
 const ACTION_TITLE_SHOW_ALL_UNREAD: &str = "i18n:action_show_all_unread";
+const ACTION_TITLE_SHOW_ALL_MAIL: &str = "i18n:action_show_all_mail";
 const ACTION_TITLE_APPROVE_NETWORK: &str = "i18n:action_approve_network";
 const ACTION_TITLE_OPEN_IN_GOFER: &str = "i18n:action_open_in_gofer";
 const ACTION_TITLE_OPEN_CONVERSATION: &str = "i18n:action_open_conversation_in_gofer";
@@ -1030,6 +1034,8 @@ const EMPTY_SUBTITLE_ALL: &str = "i18n:widget_empty_all_subtitle";
 const I18N_NO_SUBJECT: &str = "i18n:no_subject";
 const I18N_UNREAD_MARKER: &str = "i18n:tail_unread";
 const I18N_UNREAD_TOTAL: &str = "i18n:widget_unread_total";
+const I18N_COUNT_UNREAD: &str = "i18n:widget_count_unread";
+const I18N_COUNT_TOTAL: &str = "i18n:widget_count_total";
 const WIDGET_ICON: &str = "relative:images/app.svg";
 
 /// Per-instance settings of the unread/recent mail list widget.
@@ -1075,6 +1081,7 @@ pub fn parse_widget_list_settings(settings: &HashMap<String, String>) -> WidgetL
 pub enum WidgetActionId {
     OpenGofer,
     OpenUnreadQuery,
+    OpenAllQuery,
     ApproveNetwork,
     OpenMessage {
         folder_id: String,
@@ -1118,6 +1125,7 @@ pub fn parse_widget_action_id(raw: &str) -> Option<WidgetActionId> {
     match raw {
         ACTION_OPEN_GOFER => return Some(WidgetActionId::OpenGofer),
         ACTION_OPEN_UNREAD_QUERY => return Some(WidgetActionId::OpenUnreadQuery),
+        ACTION_OPEN_ALL_QUERY => return Some(WidgetActionId::OpenAllQuery),
         ACTION_APPROVE_NETWORK => return Some(WidgetActionId::ApproveNetwork),
         _ => {}
     }
@@ -1201,6 +1209,16 @@ pub fn unread_query(trigger_keyword: &str) -> String {
         "mail unread".to_string()
     } else {
         format!("{keyword} unread")
+    }
+}
+
+/// Build the query used by the "Show all mail" widget action.
+pub fn all_query(trigger_keyword: &str) -> String {
+    let keyword = trigger_keyword.trim();
+    if keyword.is_empty() {
+        "mail all".to_string()
+    } else {
+        format!("{keyword} all")
     }
 }
 
@@ -1484,6 +1502,58 @@ pub fn build_unread_summary_snapshot(input: &UnreadSummarySnapshotInput) -> Widg
         actions: Some(action_list),
         card_action_ids: Some(card_action_ids),
         empty_state,
+        ..Default::default()
+    }
+}
+
+fn count_actions() -> (Vec<WidgetAction>, Vec<String>) {
+    (
+        vec![
+            widget_action(ACTION_OPEN_UNREAD_QUERY, ACTION_TITLE_SHOW_ALL_UNREAD),
+            widget_action(ACTION_OPEN_ALL_QUERY, ACTION_TITLE_SHOW_ALL_MAIL),
+            widget_action(ACTION_OPEN_GOFER, ACTION_TITLE_OPEN_GOFER),
+        ],
+        vec![
+            ACTION_OPEN_UNREAD_QUERY.to_string(),
+            ACTION_OPEN_ALL_QUERY.to_string(),
+            ACTION_OPEN_GOFER.to_string(),
+        ],
+    )
+}
+
+/// Input for building the unread and all-mail counter snapshot.
+pub struct MailCountSnapshotInput<'a> {
+    pub instance_id: &'a str,
+    pub unread: i64,
+    pub total: i64,
+    pub fetched_at_ms: Option<i64>,
+}
+
+/// Build a `stats` template snapshot that shows unread and all-mail counts
+/// together. Zero is a valid value here, so the card never falls back to an
+/// empty state.
+pub fn build_mail_count_snapshot(input: &MailCountSnapshotInput) -> WidgetSnapshot {
+    let (action_list, card_action_ids) = count_actions();
+    let stats = vec![
+        WidgetMetric {
+            id: Some("unread".to_string()),
+            label: Some(I18N_COUNT_UNREAD.to_string()),
+            value: Some(input.unread.max(0).to_string()),
+            ..Default::default()
+        },
+        WidgetMetric {
+            id: Some("total".to_string()),
+            label: Some(I18N_COUNT_TOTAL.to_string()),
+            value: Some(input.total.max(0).to_string()),
+            ..Default::default()
+        },
+    ];
+    WidgetSnapshot {
+        instance_id: input.instance_id.to_string(),
+        updated_at_ms: input.fetched_at_ms,
+        stats: Some(stats),
+        actions: Some(action_list),
+        card_action_ids: Some(card_action_ids),
         ..Default::default()
     }
 }
@@ -2145,6 +2215,10 @@ mod tests {
             Some(WidgetActionId::OpenUnreadQuery)
         );
         assert_eq!(
+            parse_widget_action_id(ACTION_OPEN_ALL_QUERY),
+            Some(WidgetActionId::OpenAllQuery)
+        );
+        assert_eq!(
             parse_widget_action_id(ACTION_APPROVE_NETWORK),
             Some(WidgetActionId::ApproveNetwork)
         );
@@ -2197,6 +2271,9 @@ mod tests {
         assert_eq!(unread_query("mail"), "mail unread");
         assert_eq!(unread_query("  收件 "), "收件 unread");
         assert_eq!(unread_query("  "), "mail unread");
+        assert_eq!(all_query("mail"), "mail all");
+        assert_eq!(all_query("  收件 "), "收件 all");
+        assert_eq!(all_query("  "), "mail all");
         assert_eq!(
             format_short_date("2026-12-14T21:03:44+08:00"),
             "12-14 21:03"
@@ -2400,6 +2477,48 @@ mod tests {
         assert_eq!(stats[1].value.as_deref(), Some("9"));
         assert_eq!(stats[2].label.as_deref(), Some("Work"));
         assert_widget_refs_resolve(&snapshot);
+    }
+
+    #[test]
+    fn mail_count_snapshot_shows_unread_and_total_together() {
+        let zero = build_mail_count_snapshot(&MailCountSnapshotInput {
+            instance_id: "count-1",
+            unread: 0,
+            total: 42,
+            fetched_at_ms: Some(123),
+        });
+        assert!(zero.empty_state.is_none());
+        assert_eq!(zero.updated_at_ms, Some(123));
+        let stats = zero.stats.as_ref().unwrap();
+        assert_eq!(stats.len(), 2);
+        assert_eq!(stats[0].id.as_deref(), Some("unread"));
+        assert_eq!(stats[0].label.as_deref(), Some(I18N_COUNT_UNREAD));
+        assert_eq!(stats[0].value.as_deref(), Some("0"));
+        assert!(stats[0].icon.is_none());
+        assert_eq!(stats[1].id.as_deref(), Some("total"));
+        assert_eq!(stats[1].label.as_deref(), Some(I18N_COUNT_TOTAL));
+        assert_eq!(stats[1].value.as_deref(), Some("42"));
+        assert!(stats[1].icon.is_none());
+        assert_eq!(
+            zero.card_action_ids.as_ref().unwrap(),
+            &vec![
+                ACTION_OPEN_UNREAD_QUERY.to_string(),
+                ACTION_OPEN_ALL_QUERY.to_string(),
+                ACTION_OPEN_GOFER.to_string()
+            ]
+        );
+        assert_widget_refs_resolve(&zero);
+
+        let negative = build_mail_count_snapshot(&MailCountSnapshotInput {
+            instance_id: "count-2",
+            unread: -1,
+            total: -3,
+            fetched_at_ms: None,
+        });
+        let stats = negative.stats.as_ref().unwrap();
+        assert_eq!(stats[0].value.as_deref(), Some("0"));
+        assert_eq!(stats[1].value.as_deref(), Some("0"));
+        assert_widget_refs_resolve(&negative);
     }
 
     #[test]
