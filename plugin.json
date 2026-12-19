@@ -6,7 +6,7 @@
     "Name": "Gofer",
     "Description": "i18n:plugin_desc",
     "Author": "dragonish",
-    "Version": "1.1.0",
+    "Version": "1.2.0",
     "MinWoxVersion": "2.5.3",
     "Runtime": "WASM",
     "Website": "https://github.com/dragonish/Wox.Plugin.Gofer",
