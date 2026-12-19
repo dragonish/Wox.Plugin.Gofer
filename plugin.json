@@ -316,9 +316,9 @@
             "widget_unread_total": "All unread",
             "widget_unread_count": "{count} unread",
             "widget_empty_unread_title": "Inbox zero",
-            "widget_empty_unread_subtitle": "You're all caught up.",
+            "widget_empty_unread_subtitle": "You're all caught up",
             "widget_empty_all_title": "No messages",
-            "widget_empty_all_subtitle": "This mailbox has no mail to show.",
+            "widget_empty_all_subtitle": "This mailbox has no mail to show",
             "widget_permission_title": "Network access needed",
             "widget_not_configured_title": "Gofer isn't set up"
         },
@@ -412,9 +412,9 @@
             "widget_unread_total": "全部未读",
             "widget_unread_count": "{count} 封未读",
             "widget_empty_unread_title": "没有未读邮件",
-            "widget_empty_unread_subtitle": "所有邮件都已处理完。",
+            "widget_empty_unread_subtitle": "所有邮件都已处理完",
             "widget_empty_all_title": "没有邮件",
-            "widget_empty_all_subtitle": "这里暂时没有可显示的邮件。",
+            "widget_empty_all_subtitle": "这里暂时没有可显示的邮件",
             "widget_permission_title": "需要批准网络访问",
             "widget_not_configured_title": "尚未配置 Gofer"
         }
