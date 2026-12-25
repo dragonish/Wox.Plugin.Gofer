@@ -228,6 +228,30 @@
                 "DefaultValue": "true",
                 "Tooltip": "i18n:setting_show_toast_tooltip"
             }
+        },
+        {
+            "Type": "select",
+            "Value": {
+                "Key": "default_message_action",
+                "Label": "i18n:setting_default_action",
+                "DefaultValue": "open_in_gofer",
+                "Tooltip": "i18n:setting_default_action_tooltip",
+                "IsMulti": false,
+                "Options": [
+                    {
+                        "Label": "i18n:setting_default_action_open_in_gofer",
+                        "Value": "open_in_gofer"
+                    },
+                    {
+                        "Label": "i18n:setting_default_action_view_in_window",
+                        "Value": "view_in_window"
+                    },
+                    {
+                        "Label": "i18n:setting_default_action_mark_read_unread",
+                        "Value": "mark_read_unread"
+                    }
+                ]
+            }
         }
     ],
     "QueryRequirements": {
@@ -261,6 +285,11 @@
             "setting_push_attention_tooltip": "Each new unread message becomes a persistent attention item in Wox.",
             "setting_show_toast": "Show a toast for new mail",
             "setting_show_toast_tooltip": "Show a transient Wox toast when new mail arrives.",
+            "setting_default_action": "Default action for mail",
+            "setting_default_action_tooltip": "Action triggered when you press Enter on a mail result or click a mail in the unread mail widget.",
+            "setting_default_action_open_in_gofer": "Open in Gofer",
+            "setting_default_action_view_in_window": "Open in window",
+            "setting_default_action_mark_read_unread": "Mark as read/unread",
             "network_permission_reason": "Connect to your Gofer server to check for new mail",
             "command_all_desc": "Show all mail",
             "command_unread_desc": "Show unread mail",
@@ -362,6 +391,11 @@
             "setting_push_attention_tooltip": "每封新的未读邮件都会在 Wox 关注事项里生成一条持久事项。",
             "setting_show_toast": "新邮件弹出 Toast 通知",
             "setting_show_toast_tooltip": "新邮件到达时弹出 Wox Toast 通知。",
+            "setting_default_action": "邮件默认动作",
+            "setting_default_action_tooltip": "在邮件查询结果中按 Enter，或点击“未读邮件”卡片中的邮件时执行的动作。",
+            "setting_default_action_open_in_gofer": "在 Gofer 中打开",
+            "setting_default_action_view_in_window": "在窗口中打开",
+            "setting_default_action_mark_read_unread": "标记为已读/未读",
             "network_permission_reason": "连接你的 Gofer 服务器以检查新邮件",
             "command_all_desc": "查看全部邮件",
             "command_unread_desc": "查看未读邮件",

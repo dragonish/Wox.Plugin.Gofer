@@ -585,6 +585,24 @@ pub fn parse_bool_setting(value: &str, default: bool) -> bool {
     }
 }
 
+/// Action triggered by default when a mail item is activated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DefaultMessageAction {
+    #[default]
+    OpenInGofer,
+    OpenInWindow,
+    MarkReadUnread,
+}
+
+/// Parse the default message action setting, falling back to Open in Gofer.
+pub fn parse_default_message_action(value: &str) -> DefaultMessageAction {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "view_in_window" => DefaultMessageAction::OpenInWindow,
+        "mark_read_unread" => DefaultMessageAction::MarkReadUnread,
+        _ => DefaultMessageAction::OpenInGofer,
+    }
+}
+
 /// Parse the poll interval setting, clamped to the alarm minimum.
 pub fn parse_interval_seconds(value: &str) -> u64 {
     value.trim().parse::<u64>().unwrap_or(60).clamp(30, 86_400)
@@ -1345,6 +1363,8 @@ pub struct UnreadListSnapshotInput<'a> {
     pub title_accessory: String,
     /// Localized "{count} in conversation" pattern.
     pub thread_count_pattern: &'a str,
+    /// Action triggered when a mail item is clicked.
+    pub default_action: DefaultMessageAction,
 }
 
 /// Build a `list` template snapshot for the unread/recent mail card.
@@ -1387,7 +1407,14 @@ pub fn build_unread_list_snapshot(input: &UnreadListSnapshotInput) -> WidgetSnap
                 ACTION_TITLE_MARK_UNREAD
             },
         ));
-        let mut action_ids = vec![open_id.clone(), reader_id, mark_id];
+        // Wox uses the first ItemActions entry as the item's default action;
+        // a legacy ActionId alone is ignored when ActionIds is present.
+        let mut action_ids = match input.default_action {
+            DefaultMessageAction::OpenInGofer => vec![open_id, reader_id, mark_id],
+            DefaultMessageAction::OpenInWindow => vec![reader_id, open_id, mark_id],
+            DefaultMessageAction::MarkReadUnread => vec![mark_id, open_id, reader_id],
+        };
+        let default_action_id = action_ids[0].clone();
         if let Some(thread_id) = thread_id {
             actions.push(widget_action(
                 &thread_id,
@@ -1437,7 +1464,7 @@ pub fn build_unread_list_snapshot(input: &UnreadListSnapshotInput) -> WidgetSnap
             title: subject,
             subtitle: (!subtitle.trim().is_empty()).then_some(subtitle),
             accessories: (!accessories.is_empty()).then_some(accessories),
-            action_id: Some(open_id),
+            action_id: Some(default_action_id),
             action_ids: Some(action_ids),
             ..Default::default()
         });
@@ -1861,6 +1888,26 @@ mod tests {
         assert_eq!(parse_interval_seconds("10"), 30);
         assert_eq!(parse_interval_seconds("120"), 120);
         assert_eq!(parse_interval_seconds("abc"), 60);
+        assert_eq!(
+            parse_default_message_action(""),
+            DefaultMessageAction::OpenInGofer
+        );
+        assert_eq!(
+            parse_default_message_action("open_in_gofer"),
+            DefaultMessageAction::OpenInGofer
+        );
+        assert_eq!(
+            parse_default_message_action("view_in_window"),
+            DefaultMessageAction::OpenInWindow
+        );
+        assert_eq!(
+            parse_default_message_action("mark_read_unread"),
+            DefaultMessageAction::MarkReadUnread
+        );
+        assert_eq!(
+            parse_default_message_action("unknown"),
+            DefaultMessageAction::OpenInGofer
+        );
     }
 
     #[test]
@@ -2341,6 +2388,7 @@ mod tests {
             limit: 1,
             title_accessory: "2 unread".to_string(),
             thread_count_pattern: "{count} in conversation",
+            default_action: DefaultMessageAction::OpenInGofer,
         });
         assert_eq!(snapshot.instance_id, "list-1");
         assert_eq!(
@@ -2374,6 +2422,7 @@ mod tests {
             limit: 8,
             title_accessory: "0 unread".to_string(),
             thread_count_pattern: "{count} in conversation",
+            default_action: DefaultMessageAction::OpenInGofer,
         });
         let read_item = &read_snapshot.items.as_ref().unwrap()[0];
         assert!(read_item
@@ -2398,6 +2447,7 @@ mod tests {
             limit: 8,
             title_accessory: "0 unread".to_string(),
             thread_count_pattern: "{count} in conversation",
+            default_action: DefaultMessageAction::OpenInGofer,
         });
         assert!(empty.items.as_ref().unwrap().is_empty());
         assert_eq!(
@@ -2414,11 +2464,80 @@ mod tests {
             limit: 8,
             title_accessory: "0 unread".to_string(),
             thread_count_pattern: "{count} in conversation",
+            default_action: DefaultMessageAction::OpenInGofer,
         });
         assert_eq!(
             all_empty.empty_state.as_ref().unwrap().title,
             "i18n:widget_empty_all_title"
         );
+    }
+
+    #[test]
+    fn unread_list_snapshot_uses_configured_default_action() {
+        let accounts: HashMap<String, String> = [("acc-1".to_string(), "Work".to_string())]
+            .into_iter()
+            .collect();
+        let messages = vec![
+            sample_widget_message("m1", false, 1),
+            sample_widget_message("m2", true, 1),
+        ];
+        let snapshot_for = |default_action| {
+            build_unread_list_snapshot(&UnreadListSnapshotInput {
+                instance_id: "list-default",
+                messages: &messages,
+                accounts: &accounts,
+                unread_only: false,
+                limit: 8,
+                title_accessory: "1 unread".to_string(),
+                thread_count_pattern: "{count} in conversation",
+                default_action,
+            })
+        };
+
+        let open_snapshot = snapshot_for(DefaultMessageAction::OpenInGofer);
+        let open_items = open_snapshot.items.as_ref().unwrap();
+        let open_default = open_items[0]
+            .action_ids
+            .as_ref()
+            .unwrap()
+            .first()
+            .cloned()
+            .unwrap();
+        assert!(open_default.starts_with("open/"));
+        assert_eq!(
+            open_items[0].action_id.as_deref(),
+            Some(open_default.as_str())
+        );
+
+        let window_snapshot = snapshot_for(DefaultMessageAction::OpenInWindow);
+        let window_items = window_snapshot.items.as_ref().unwrap();
+        for item in window_items {
+            assert_eq!(
+                item.action_ids
+                    .as_ref()
+                    .unwrap()
+                    .first()
+                    .map(String::as_str),
+                item.action_id.as_deref()
+            );
+        }
+        assert_eq!(window_items[0].action_id.as_deref(), Some("reader/m1"));
+        assert_eq!(window_items[1].action_id.as_deref(), Some("reader/m2"));
+
+        let mark_snapshot = snapshot_for(DefaultMessageAction::MarkReadUnread);
+        let mark_items = mark_snapshot.items.as_ref().unwrap();
+        for item in mark_items {
+            assert_eq!(
+                item.action_ids
+                    .as_ref()
+                    .unwrap()
+                    .first()
+                    .map(String::as_str),
+                item.action_id.as_deref()
+            );
+        }
+        assert_eq!(mark_items[0].action_id.as_deref(), Some("mark-read/m1"));
+        assert_eq!(mark_items[1].action_id.as_deref(), Some("mark-unread/m2"));
     }
 
     #[test]

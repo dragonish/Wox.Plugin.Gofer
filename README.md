@@ -57,6 +57,7 @@ wpm install Gofer
 | Unread messages fetched per poll | `100` | Number of recent unread messages fetched on each background poll. Should be larger than the visible message limit so notifications are not missed or delayed; if smaller, it is raised to at least the visible limit. Range 1–1000. |
 | Push new mail to attention items | On | Each new unread message becomes a persistent attention item in Wox. |
 | Show a toast for new mail | On | Show a transient Wox Toast when new mail arrives. |
+| Default action for mail | Open in Gofer | Action triggered when you press Enter on a mail result or click a mail in the unread mail widget: **Open in Gofer**, **Open in window**, or **Mark as read/unread** (toggles according to the message's current state). |
 
 ## Usage
 
@@ -73,13 +74,15 @@ Trigger the plugin with the `mail` keyword:
 
 Select a message result to see its preview, then use:
 
-- **Open in Gofer** (default): open the message in the Gofer web interface; for a conversation with more than one message, this becomes **Open conversation in Gofer** and opens the full conversation in Gofer
+- **Open in Gofer**: open the message in the Gofer web interface; for a conversation with more than one message, this becomes **Open conversation in Gofer** and opens the full conversation in Gofer
 - **View in window**: open the message in a standalone Wox reader window
-- **Mark as read** / **Mark as unread**
+- **Mark as read** / **Mark as unread** (toggles according to the message's current state)
 - **Mark conversation as read** / **Mark conversation as unread**: shown for messages in a conversation with more than one message (Gofer v0.28.0 or later)
 - **Copy subject**
 - **Copy sender email**
 - **Copy recipient email**
+
+The default action (triggered by Enter) is configurable under **Default action for mail**: **Open in Gofer** (default), **Open in window**, or **Mark as read/unread**. The last option toggles according to the message's current read state.
 
 Messages in a multi-message conversation show an **N in conversation** marker. The reader window also supports opening in Gofer, copying subject/sender/recipient, toggling read state, marking the whole conversation read or unread, and refreshing the message. Message bodies longer than 20,000 characters are truncated with a notice to read the full message in Gofer. Opening a full conversation in Gofer requires Gofer's **Group conversations** setting to be enabled.
 
@@ -87,7 +90,7 @@ Messages in a multi-message conversation show an **N in conversation** marker. T
 
 On Wox 2.5.3 or later, Gofer provides three widgets for the Wox homepage. Enable **Enable widgets** under **Settings > General > Start page** and add them from **Manage widgets** (or search `widgets`):
 
-- **Unread mail**: a list of unread messages with subject, sender, conversation size, attachment/starred markers, time, and account. Select a message to open it in Gofer, view it in the Wox reader window, or mark it (or its conversation) as read or unread. The card actions open Gofer or jump to the `mail unread` query. Per-card settings let you show recent mail including read messages and choose how many messages (1–12, default 3) the card shows.
+- **Unread mail**: a list of unread messages with subject, sender, conversation size, attachment/starred markers, time, and account. Select a message to run the configured default action: open it in Gofer, open it in the Wox reader window, or toggle its read state. The item actions also let you mark its conversation as read or unread. The card actions open Gofer or jump to the `mail unread` query. Per-card settings let you show recent mail including read messages and choose how many messages (1–12, default 3) the card shows.
 - **Unread overview**: total unread mail and per-account unread counts from Gofer's unread summary. Select the card to jump to `mail unread` or open Gofer.
 - **Mail count**: shows **Unread** (from Gofer's unread summary) and **All mail** (from the all-mail list total) together with no account breakdown. When Gofer groups conversations, the all-mail count is the number of conversations. Zero is shown as `0` rather than an empty state. The card actions jump to `mail unread`, jump to `mail all`, or open Gofer.
 

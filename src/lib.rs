@@ -14,14 +14,14 @@ use pure::{
     all_query, build_mail_count_snapshot, build_reader_document, build_unread_list_snapshot,
     build_unread_summary_snapshot, email_addresses, format_address_list, format_date,
     json_rpc_notification, json_rpc_request, message_url, normalize_address, open_message_query,
-    parse_bool_setting, parse_interval_seconds, parse_poll_limit, parse_query_limit,
-    parse_tool_result, parse_widget_action_id, parse_widget_list_settings, plan_poll, prepare_body,
-    resolve_query_intent, resolve_trigger_keyword, unread_query, widget_error_snapshot,
-    widget_guidance_snapshot, AccountList, ArgumentError, FullMessage, GoferAddress,
-    MailCountSnapshotInput, McpError, MessagePage, MessageSummary, QueryIntent, ReaderLabels,
-    ReaderMessage, UnreadListSnapshotInput, UnreadSummary, UnreadSummarySnapshotInput,
-    WidgetActionId, WidgetListSettings, WIDGET_MAIL_COUNT, WIDGET_UNREAD_MAIL,
-    WIDGET_UNREAD_SUMMARY,
+    parse_bool_setting, parse_default_message_action, parse_interval_seconds, parse_poll_limit,
+    parse_query_limit, parse_tool_result, parse_widget_action_id, parse_widget_list_settings,
+    plan_poll, prepare_body, resolve_query_intent, resolve_trigger_keyword, unread_query,
+    widget_error_snapshot, widget_guidance_snapshot, AccountList, ArgumentError,
+    DefaultMessageAction, FullMessage, GoferAddress, MailCountSnapshotInput, McpError, MessagePage,
+    MessageSummary, QueryIntent, ReaderLabels, ReaderMessage, UnreadListSnapshotInput,
+    UnreadSummary, UnreadSummarySnapshotInput, WidgetActionId, WidgetListSettings,
+    WIDGET_MAIL_COUNT, WIDGET_UNREAD_MAIL, WIDGET_UNREAD_SUMMARY,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -58,6 +58,7 @@ const KEY_QUERY_LIMIT: &str = "query_limit";
 const KEY_POLL_LIMIT: &str = "poll_limit";
 const KEY_PUSH_ATTENTION: &str = "push_attention";
 const KEY_SHOW_TOAST: &str = "show_toast";
+const KEY_DEFAULT_ACTION: &str = "default_message_action";
 const KEY_TRIGGER_KEYWORD: &str = "trigger_keyword";
 
 #[derive(Debug, Clone)]
@@ -69,6 +70,7 @@ struct Config {
     poll_limit: usize,
     push_attention: bool,
     show_toast: bool,
+    default_action: DefaultMessageAction,
 }
 
 fn tr(ctx: &Context, api: &WoxApi, key: &str) -> String {
@@ -115,6 +117,7 @@ fn load_config(ctx: &Context, api: &WoxApi) -> Result<Config, McpError> {
         poll_limit,
         push_attention: parse_bool_setting(&api.get_setting(ctx, KEY_PUSH_ATTENTION), true),
         show_toast: parse_bool_setting(&api.get_setting(ctx, KEY_SHOW_TOAST), true),
+        default_action: parse_default_message_action(&api.get_setting(ctx, KEY_DEFAULT_ACTION)),
     })
 }
 
@@ -960,6 +963,7 @@ fn open_reader_action(
     api: &WoxApi,
     config: &Config,
     message_id: &str,
+    is_default: bool,
 ) -> wox_plugin::QueryResultAction {
     let name = tr(ctx, api, "action_view_in_window");
     let config = config.clone();
@@ -967,6 +971,7 @@ fn open_reader_action(
     api.action(ctx, name, move |ctx, api, _| {
         open_reader_window(ctx, api, &config, &message_id);
     })
+    .with_default(is_default)
     .with_prevent_hide(true)
     .with_icon(action_icon(ACTION_ICON_VIEW_IN_WINDOW))
 }
@@ -1018,6 +1023,7 @@ fn mark_read_action(
     config: &Config,
     message: &MessageSummary,
     thread: bool,
+    is_default: bool,
 ) -> wox_plugin::QueryResultAction {
     let target_read = !message.read;
     let name = tr(
@@ -1037,6 +1043,7 @@ fn mark_read_action(
             api.refresh_query(ctx, RefreshQueryParam::default());
         }
     })
+    .with_default(is_default)
     .with_prevent_hide(true)
     .with_icon(action_icon(if target_read {
         ACTION_ICON_MARK_READ
@@ -1119,13 +1126,33 @@ fn message_actions(
     config: &Config,
     message: &MessageSummary,
 ) -> Vec<wox_plugin::QueryResultAction> {
+    let default_action = config.default_action;
     let mut actions = vec![
-        open_in_gofer_action(ctx, api, config, message, true),
-        open_reader_action(ctx, api, config, &message.id),
-        mark_read_action(ctx, api, config, message, false),
+        open_in_gofer_action(
+            ctx,
+            api,
+            config,
+            message,
+            default_action == DefaultMessageAction::OpenInGofer,
+        ),
+        open_reader_action(
+            ctx,
+            api,
+            config,
+            &message.id,
+            default_action == DefaultMessageAction::OpenInWindow,
+        ),
+        mark_read_action(
+            ctx,
+            api,
+            config,
+            message,
+            false,
+            default_action == DefaultMessageAction::MarkReadUnread,
+        ),
     ];
     if message.thread_count > 1 {
-        actions.push(mark_read_action(ctx, api, config, message, true));
+        actions.push(mark_read_action(ctx, api, config, message, true, false));
     }
     actions.extend([
         copy_subject_action(ctx, api, message),
@@ -1860,6 +1887,7 @@ fn handle_get_widget_snapshots(
                         limit: settings.limit,
                         title_accessory: title_accessory.clone(),
                         thread_count_pattern: &thread_count_pattern,
+                        default_action: config.default_action,
                     }),
                     Some(Err(error)) => {
                         widget_snapshot_for_error(ctx, api, &request.instance_id, error)
