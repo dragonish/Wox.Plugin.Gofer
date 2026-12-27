@@ -34,7 +34,10 @@ strip = true
 
 ## 2. Implementing `WoxPlugin`
 
+For this example generate `ACTION_COPY_SVG` with `python3 scripts/search_iconify.py action copy --format rust` in the skill directory and put the output in the plugin's `src/icons.rs`. Keep [action variants](icons.md#translation-example) consistent across query, update and restore. The default scaffold already includes a Copy constant in `src/lib.rs`.
+
 ```rust
+mod icons;
 use wox_plugin::{
     export_wox_plugin, Context, CopyParams, HttpFetchOption, InitParams, PluginResult, Query,
     QueryResponse, QueryResult, QueryResultRestore, RestoreQueryResultRequest, WoxApi, WoxImage,
@@ -54,7 +57,7 @@ impl WoxPlugin for MyPlugin {
         let title = if res.success { res.body } else { res.err_msg };
         let action = api.action(ctx, "Copy", move |ctx, api, _| {
             api.copy(ctx, CopyParams::text(&title));
-        });
+        }).with_icon(WoxImage::svg(icons::ACTION_COPY_SVG));
         let result = QueryResult::new("Result")
             .with_subtitle("Fetched via sandboxed HttpFetch")
             .with_icon(WoxImage::emoji("🛡️"))
@@ -76,7 +79,7 @@ impl WoxPlugin for MyPlugin {
         }
         let action = api.action(ctx, "Copy", move |ctx, api, _| {
             api.copy(ctx, CopyParams::text("restored"));
-        });
+        }).with_icon(WoxImage::svg(icons::ACTION_COPY_SVG));
         Ok(Some(
             QueryResult::new("Result")
                 .with_identity_key(id.clone())
@@ -94,6 +97,18 @@ impl WoxPlugin for MyPlugin {
 }
 
 export_wox_plugin!(MyPlugin);
+```
+
+### Empty results
+
+For an empty single-plugin query, return a passive empty state when a brief explanation helps. Omit it for the default no-match message. The title is required and the secondary hint is optional. Both support plugin-local translations.
+
+```rust
+use wox_plugin::{QueryEmptyState, QueryResponse};
+
+let response = QueryResponse::default().with_empty_state(
+    QueryEmptyState::new("i18n:no_bookmarks").with_subtitle("i18n:add_bookmark_hint"),
+);
 ```
 
 ### Cooperative query cancellation
@@ -150,7 +165,7 @@ Choose a batch size that takes comfortably less than the grace period on a slowe
   "MinWoxVersion": "2.5.2",
   "Runtime": "WASM",
   "Entry": "plugin.wasm",
-  "Icon": "relative:images/app.png",
+  "Icon": "relative:images/app.svg",
   "TriggerKeywords": ["my"],
   "SupportedOS": ["Windows", "Darwin", "Linux"],
   "Permissions": {
@@ -184,9 +199,10 @@ Choose a batch size that takes comfortably less than the grace period on a slowe
 
 ### `Lifecycle`
 - `Mode`: `"on_demand"` (default), `"scheduled"`, or `"background"`.
-- For `"scheduled"`, also set `IntervalSeconds` (minimum `1`), `Handler` (passed to `on_scheduled`), and `Description` (shown in the permission prompt & Process settings).
+- For `"scheduled"`, set `IntervalSeconds` (minimum `1`) and `Reason`. Use [unified refresh](homepage_widgets.md#unified-refresh) to share a fetch with widgets. Otherwise set `Handler` and dispatch it in `on_scheduled`.
 
 ### `PluginTools` and `ResultActions`
+- For each manifest result action, put the [leading SVG verb](icons.md#use-the-assets-offline) in `ResultActions[].Icon`. Wox supplies the trailing logo.
 - Declare static `PluginTools` and `ResultActions` in `plugin.json` so Core can index them without waking sleeping WASM plugins:
   - Plugin Tool: `WoxPlugin::on_manifest_tool`
   - Execute Result Action: `WoxPlugin::on_manifest_result_action`
@@ -203,10 +219,11 @@ If `detect_local_runtime.py --json` reports `wasm_in_alternate_toolchain: true`,
 ```bash
 rustup target add wasm32-wasip1
 cargo build --release --target wasm32-wasip1
-# Stage dist/ with plugin.wasm, plugin.json, and any images/ or lang/
-mkdir -p dist
+# Include the logo referenced by plugin.json and any additional assets or lang/ files.
+mkdir -p dist/images
 cp target/wasm32-wasip1/release/<crate_name_underscored>.wasm dist/plugin.wasm
 cp plugin.json dist/
+cp images/app.svg dist/images/
 # Package into .wox and install/reload into a running Wox (cross-platform; no zip needed on Windows):
 python3 scripts/install_wox_plugin.py --dir dist --output my-plugin.wox
 ```

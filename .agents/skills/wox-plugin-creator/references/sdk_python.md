@@ -2,6 +2,8 @@
 
 Wox requires **Python 3.10 or later**.
 
+For [unified refresh](homepage_widgets.md#unified-refresh), use `async def refresh(self, ctx: Context, option: RefreshOption) -> RefreshResult`. Keep the existing plugin interface for legacy handlers.
+
 ## Installation
 
 `uv add wox-plugin`
@@ -24,6 +26,18 @@ class MyPlugin(Plugin):
 Return `QueryResponse` when `plugin.json` declares `MinWoxVersion` >= `2.0.4`.
 Use `QueryResponse.layout.result_preview_width_ratio` and
 `QueryResponse.layout.grid_layout` for query-scoped layout.
+
+### Empty results
+
+For an empty single-plugin query, return a passive empty state when a brief explanation helps. Omit it for the default no-match message. The title is required and the secondary hint is optional. Both support plugin-local translations.
+
+```python
+from wox_plugin import QueryEmptyState, QueryResponse
+
+response = QueryResponse(
+    empty_state=QueryEmptyState(title="i18n:no_bookmarks", sub_title="i18n:add_bookmark_hint")
+)
+```
 
 ### Data Models
 
@@ -57,6 +71,8 @@ class Result:
 class WoxImage:
     # Factory methods
     @classmethod
+    def new_svg(cls, data: str) -> "WoxImage"
+    @classmethod
     def new_emoji(cls, char: str) -> "WoxImage"
     @classmethod
     def new_absolute(cls, path: str) -> "WoxImage"
@@ -64,7 +80,7 @@ class WoxImage:
     def new_relative(cls, path: str) -> "WoxImage"
 ```
 
-Action icons should be theme-adaptive SVG (`svg:` / inline markup with `var(--wox-theme-icon-color)`), not emoji. See `references/icons.md`.
+Use `icon=WoxImage.new_svg(ACTION_COPY_SVG)` on a native action or cross-plugin descriptor. Generate the [bundled verb](icons.md#use-the-assets-offline) with `python3 scripts/search_iconify.py action copy --format py` and put it in `icons.py`. Inline the constant for single-file plugins.
 
 Return refinements on `QueryResponse.refinements`. Read selected values from `query.refinements` on the next query. See `references/refinements.md`.
 
@@ -145,8 +161,9 @@ In a separate consumer, call `await register_quote_action(ctx, params.api)` duri
 from wox_plugin import (
     Context, CopyParams, CopyType, PublicAPI, RegisterResultActionOption,
     ResultActionDescriptor, ResultActionMatcher, ResultFormActionContext,
-    ResultPayloadType, create_textbox_setting,
+    ResultPayloadType, WoxImage, create_textbox_setting,
 )
+from icons import ACTION_COPY_SVG
 
 async def register_quote_action(ctx: Context, api: PublicAPI) -> None:
     async def submit(action_ctx: Context, subject: ResultFormActionContext) -> None:
@@ -157,6 +174,7 @@ async def register_quote_action(ctx: Context, api: PublicAPI) -> None:
     result = await api.register_result_action(ctx, RegisterResultActionOption(
         action=ResultActionDescriptor(
             id="copy_as_quote", name="i18n:copy_as_quote", type="form",
+            icon=WoxImage.new_svg(ACTION_COPY_SVG),
             matcher=ResultActionMatcher(types=[ResultPayloadType.TEXT]),
             form=[create_textbox_setting("prefix", "i18n:line_prefix", default_value="> ")],
         ),
