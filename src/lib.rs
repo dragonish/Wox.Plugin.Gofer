@@ -29,10 +29,11 @@ use wox_plugin::{
     export_wox_plugin, AttentionAction, ClearAlarmOption, Context, CopyParams, CreateAlarmOption,
     DbExecOption, DbQueryOption, DbScope, DbStatement, GetWidgetSnapshotsOption,
     GetWidgetSnapshotsResult, HttpFetchOption, InitParams, ListNetworkPermissionsOption, LogLevel,
-    NetworkPermissionRequestOption, OpenUrlOption, PlainQuery, PluginAlarm, PluginResult,
-    PushAttentionRequest, Query, QueryResponse, QueryResult, QueryResultTail, RefreshQueryParam,
-    RunWidgetActionOption, RunWidgetActionResult, SetSettingOption, ShowToastMsgOption,
-    ToastMsgAction, WidgetReason, WidgetSnapshot, WoxApi, WoxImage, WoxPlugin, WoxPreview,
+    MarkAttentionReadOption, NetworkPermissionRequestOption, OpenUrlOption, PlainQuery,
+    PluginAlarm, PluginResult, PushAttentionRequest, Query, QueryResponse, QueryResult,
+    QueryResultTail, RefreshQueryParam, RunWidgetActionOption, RunWidgetActionResult,
+    SetSettingOption, ShowToastMsgOption, ToastMsgAction, WidgetReason, WidgetSnapshot, WoxApi,
+    WoxImage, WoxPlugin, WoxPreview,
 };
 
 const ALARM_NAME: &str = "gofer-poll";
@@ -673,15 +674,14 @@ fn toggle_reader_read(
         )
     };
     let mut client = McpClient::new(ctx, api, &config);
-    let outcome = client.connect().and_then(|_| {
-        let mut arguments = json!({"message_ids": [message_id], "read": target_read});
-        if thread {
-            arguments["thread"] = json!(true);
-        }
-        client.call_tool::<Value>("mark_messages", arguments)
-    });
+    let outcome = client
+        .connect()
+        .and_then(|_| mark_messages_request(&mut client, &message_id, target_read, thread));
     match outcome {
         Ok(_) => {
+            if target_read {
+                mark_attention_read_for_message(ctx, api, &message_id);
+            }
             let labels = reader_labels(ctx, api);
             let (document, sequence) = {
                 let mut guard = state.lock().unwrap_or_else(|err| err.into_inner());
@@ -976,6 +976,32 @@ fn open_reader_action(
     .with_icon(action_icon(ACTION_ICON_VIEW_IN_WINDOW))
 }
 
+fn attention_key_for_message(message_id: &str) -> String {
+    format!("gofer-message-{message_id}")
+}
+
+fn mark_attention_read_for_message(ctx: &Context, api: &WoxApi, message_id: &str) {
+    api.mark_attention_read(
+        ctx,
+        MarkAttentionReadOption {
+            key: attention_key_for_message(message_id),
+        },
+    );
+}
+
+fn mark_messages_request(
+    client: &mut McpClient,
+    message_id: &str,
+    target_read: bool,
+    thread: bool,
+) -> Result<Value, McpError> {
+    let mut arguments = json!({"message_ids": [message_id], "read": target_read});
+    if thread {
+        arguments["thread"] = json!(true);
+    }
+    client.call_tool::<Value>("mark_messages", arguments)
+}
+
 fn mark_message_read(
     ctx: &Context,
     api: &WoxApi,
@@ -985,15 +1011,14 @@ fn mark_message_read(
     thread: bool,
 ) -> bool {
     let mut client = McpClient::new(ctx, api, config);
-    let outcome = client.connect().and_then(|_| {
-        let mut arguments = json!({"message_ids": [message_id], "read": target_read});
-        if thread {
-            arguments["thread"] = json!(true);
-        }
-        client.call_tool::<Value>("mark_messages", arguments)
-    });
+    let outcome = client
+        .connect()
+        .and_then(|_| mark_messages_request(&mut client, message_id, target_read, thread));
     match outcome {
         Ok(_) => {
+            if target_read {
+                mark_attention_read_for_message(ctx, api, message_id);
+            }
             let toast_key = match (thread, target_read) {
                 (true, true) => "toast_thread_marked_read",
                 (true, false) => "toast_thread_marked_unread",
@@ -1463,7 +1488,25 @@ fn query_open(ctx: &Context, api: &WoxApi, config: &Config, message_id: &str) ->
             "format": "html"
         }),
     ) {
-        Ok(message) => {
+        Ok(mut message) => {
+            if !message.summary.read {
+                match mark_messages_request(&mut client, message_id, true, false) {
+                    Ok(_) => {
+                        message.summary.read = true;
+                        mark_attention_read_for_message(ctx, api, &message.summary.id);
+                    }
+                    Err(error) => {
+                        api.log(
+                            ctx,
+                            LogLevel::Warning,
+                            format!(
+                                "gofer: could not mark message read on open: {}",
+                                describe_error(ctx, api, &error)
+                            ),
+                        );
+                    }
+                }
+            }
             let labels = account_labels(&mut client);
             let summary = &message.summary;
             let body = prepare_body(&message.format, &message.body);
@@ -1619,7 +1662,7 @@ fn poll(ctx: &Context, api: &WoxApi) {
                 api.push_attention(
                     ctx,
                     PushAttentionRequest::new(
-                        format!("gofer-message-{}", message.id),
+                        attention_key_for_message(&message.id),
                         subject_or_placeholder(ctx, api, message),
                     )
                     .with_description(message_subtitle(&labels, message))

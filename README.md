@@ -100,6 +100,8 @@ All three widgets refresh when the homepage opens and every 60 seconds when back
 
 - The first background poll establishes a baseline of existing unread messages and does not notify for them.
 - After the baseline, each new unread message creates a persistent attention item that links back to the message in Wox.
+- Opening an attention item runs `mail open <id>`, which marks the message as read on Gofer when the token has the `mail.organize` scope. If that fails, the message still opens and stays unread. The attention inbox's own **Mark as read** action only marks the Wox attention item read, not the remote message; use **Open** to mark it read on Gofer.
+- Marking a message read from mail queries, the reader window, or the unread mail widget also marks its Wox attention item read.
 - At most 20 attention items are pushed per poll to avoid flooding the attention inbox during a bulk import.
 - When enabled, new mail shows a Toast. If more than three new messages arrive in one poll, a single summary Toast replaces per-message Toasts.
 - If polling keeps failing, a persistent attention item reports the error and opens the plugin settings when selected. The same item is updated when polling recovers.
