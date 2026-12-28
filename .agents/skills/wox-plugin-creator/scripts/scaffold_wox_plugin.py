@@ -40,6 +40,8 @@ LOCAL_SINGLE_FILE_TEMPLATE_DIR = (
 LOCAL_WASM_TEMPLATE_DIR = (
     Path(__file__).resolve().parent.parent / "assets" / "wasm_plugin_template"
 )
+STARTER_LOGO = LOCAL_WASM_TEMPLATE_DIR / "images" / "app.svg"
+ACTION_ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "iconify" / "action"
 
 
 SEMVER_RE = re.compile(
@@ -275,9 +277,11 @@ def scaffold_wasm_plugin(
     """Copy and render the Rust WASM starter template into output_dir."""
     if not LOCAL_WASM_TEMPLATE_DIR.is_dir():
         raise SystemExit(f"WASM template directory not found: {LOCAL_WASM_TEMPLATE_DIR}")
+    copy_icon = (ACTION_ICON_DIR / "copy.svg").read_text(encoding="utf-8").strip()
     prepare_clone_target(output_dir, force)
     render_values = {
         **values,
+        "CopyIconSVG": copy_icon,
         "CrateName": f"wox-plugin-{sanitize_crate_slug(values['Name'])}",
         "Version": version,
     }
@@ -390,6 +394,9 @@ def main() -> None:
         run(
             ["git", "clone", "--depth", "1", TEMPLATE_REPOS[args.type], str(output_dir)]
         )
+        # Both official packages already reference and ship images/app.svg.
+        (output_dir / "images").mkdir(exist_ok=True)
+        shutil.copyfile(STARTER_LOGO, output_dir / "images" / "app.svg")
         apply_placeholders_in_tree(output_dir, values)
         print(f"Cloned {args.type} template into {output_dir}")
         return
@@ -399,6 +406,17 @@ def main() -> None:
         entry = args.entry or default_single_file_entry(args.name, ext)
         output_path, entry_name = resolve_single_file_output(output_dir, entry, ext, args.force)
         template = fetch_single_file_template(ext)
+        # Remote templates may predate the bundled logo. Only replace the metadata field.
+        logo = "".join(
+            line.strip() for line in STARTER_LOGO.read_text(encoding="utf-8").splitlines()
+        )
+        template = re.sub(
+            r'^((?://|#)\s+"Icon":\s*)".*"(,?)$',
+            lambda match: match[1] + json.dumps("svg:" + logo) + match[2],
+            template,
+            count=1,
+            flags=re.MULTILINE,
+        )
         escaped_values = {
             key: (value if key == "TriggerKeywordsJSON" else json_string_body(value))
             for key, value in values.items()

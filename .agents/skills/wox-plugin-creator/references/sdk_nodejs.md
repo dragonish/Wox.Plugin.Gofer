@@ -2,6 +2,8 @@
 
 Wox requires **Node.js 20 or later**.
 
+For [unified refresh](homepage_widgets.md#unified-refresh), use `Plugin & RefreshProvider` with an async `refresh(ctx, option)` method. Keep the existing plugin interface for legacy handlers.
+
 ## Installation
 
 `pnpm add @wox-launcher/wox-plugin`
@@ -20,6 +22,19 @@ interface Plugin {
 Return `QueryResponse` when `plugin.json` declares `MinWoxVersion` >= `2.0.4`.
 Use `QueryResponse.Layout.ResultPreviewWidthRatio` and
 `QueryResponse.Layout.GridLayout` for query-scoped layout.
+
+### Empty results
+
+For an empty single-plugin query, return a passive empty state when a brief explanation helps. Omit it for the default no-match message. The title is required and the secondary hint is optional. Both support plugin-local translations.
+
+```typescript
+import type { QueryResponse } from "@wox-launcher/wox-plugin"
+
+const response: QueryResponse = {
+  Results: [],
+  EmptyState: { Title: "i18n:no_bookmarks", SubTitle: "i18n:add_bookmark_hint" }
+}
+```
 
 ### PluginInitParams
 
@@ -84,6 +99,7 @@ interface Result {
 interface ResultAction {
   Id?: string; // Omit for a host-generated unique ID, or assign a unique ID per action and query.
   Name: string;
+  Icon?: WoxImage;
   IsDefault?: boolean;
   Hotkey?: string;
   Action: (ctx: Context, actionContext: ActionContext) => Promise<void>;
@@ -102,7 +118,7 @@ interface WoxImage {
 }
 ```
 
-Action icons should be `{ ImageType: "svg", ImageData: "<svg ... var(--wox-theme-icon-color) ...>" }`, not emoji. See `references/icons.md`.
+Generate the [bundled verbs](icons.md#use-the-assets-offline) for these examples with `python3 scripts/search_iconify.py action copy --format ts` and put the constants in `icons.ts`. For a single-file plugin use `--format js` and inline the constants. Use the same SVGs for native and cross-plugin actions.
 
 ## Public API Methods
 
@@ -176,12 +192,14 @@ In a separate consumer plugin, call `await registerLinkAction(ctx, params.API)` 
 
 ```typescript
 import type { Context, PublicAPI } from "@wox-launcher/wox-plugin"
+import { ACTION_COPY_SVG } from "./icons"
 
 export async function registerLinkAction(ctx: Context, api: PublicAPI) {
   const result = await api.RegisterResultAction(ctx, {
     Action: {
       Id: "copy_link_with_title",
       Name: "i18n:copy_link_with_title",
+      Icon: { ImageType: "svg", ImageData: ACTION_COPY_SVG },
       Matcher: { Types: ["url"], URLSchemes: ["https"] }
     },
     Handler: async (actionCtx, { Payload, Source }) => {
@@ -274,6 +292,7 @@ Metadata example:
 
 ```typescript
 import { Plugin, Query, Result, WoxImage } from "@wox-launcher/wox-plugin";
+import { ACTION_COPY_SVG } from "./icons";
 
 class MyPlugin implements Plugin {
   private api: any;
@@ -289,7 +308,7 @@ class MyPlugin implements Plugin {
       Title: id,
       IdentityKey: id,
       Restore: { Data: { id } },
-      Actions: [{ Name: "Open", Action: async () => {} }],
+      Actions: [{ Name: "Copy", Icon: { ImageType: "svg", ImageData: ACTION_COPY_SVG }, Action: async () => {} }],
     };
   }
 
@@ -304,7 +323,7 @@ class MyPlugin implements Plugin {
         IdentityKey: `greet:${query.Search}`,
         Icon: { ImageType: "emoji", ImageData: "👋" },
         Restore: { Data: { id: query.Search } },
-        Actions: [{ Name: "Copy", Action: async () => {} }],
+        Actions: [{ Name: "Copy", Icon: { ImageType: "svg", ImageData: ACTION_COPY_SVG }, Action: async () => {} }],
       },
     ];
   }
